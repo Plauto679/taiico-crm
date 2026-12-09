@@ -1,80 +1,141 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, MousePointer2, Pause, Play, RotateCcw } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Check, ChevronLeft, MousePointer2, X } from 'lucide-react';
 import type { HelpGuide } from '@/lib/help-catalog';
 import { journeyForGuide } from '@/lib/help-journeys';
+import { findJourneyTarget, journeyPanelPosition, visibleJourneyRect, type JourneyRect } from '@/lib/help-journey-dom';
 import styles from './HelpJourney.module.css';
 
-export function HelpJourney({ guide, onBack }: { guide: HelpGuide; onBack: () => void }) {
+type Layout = { rect: JourneyRect | null; disabled: boolean; found: boolean; left: number; top: number; host: HTMLElement };
+
+export function HelpJourney({ guide, onClose }: { guide: HelpGuide; onClose: () => void }) {
   const steps = journeyForGuide(guide);
   const [index, setIndex] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [clicked, setClicked] = useState(false);
-  const [complete, setComplete] = useState(false);
-  const completion = useRef<HTMLElement>(null);
+  const [skipped, setSkipped] = useState<number[]>([]);
+  const [layout, setLayout] = useState<Layout | null>(null);
+  const panel = useRef<HTMLElement>(null);
+  const target = useRef<HTMLElement | null>(null);
+  const close = useRef(onClose);
+  const titleId = useId();
+  const descriptionId = useId();
+  const complete = index >= steps.length;
   const step = steps[index];
 
+  useEffect(() => { close.current = onClose; }, [onClose]);
   useEffect(() => {
-    if (complete) completion.current?.focus();
-  }, [complete]);
+    const previous = document.activeElement as HTMLElement | null;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close.current(); }
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      window.removeEventListener('keydown', escape, true);
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
 
   useEffect(() => {
-    if (!playing || complete) return;
-    // Allow time to read, show the click, then move to the next scene.
-    const click = window.setTimeout(() => setClicked(true), 2900);
-    const advance = window.setTimeout(() => {
-      if (index === steps.length - 1) { setComplete(true); setPlaying(false); }
-      else { setIndex(index + 1); setClicked(false); }
-    }, 6500);
-    return () => { window.clearTimeout(click); window.clearTimeout(advance); };
-  }, [playing, complete, index, steps.length]);
+    let frame = 0, advanceTimer = 0;
+    let lastTarget: HTMLElement | null = null;
+    let originalDescription: string | null = null;
+    let originalTabIndex: string | null = null;
+    let advancing = false;
+    function restoreTarget() {
+      if (!lastTarget) return;
+      if (originalDescription === null) lastTarget.removeAttribute('aria-describedby');
+      else lastTarget.setAttribute('aria-describedby', originalDescription);
+      if (originalTabIndex === null) lastTarget.removeAttribute('tabindex');
+      else lastTarget.setAttribute('tabindex', originalTabIndex);
+    }
+    function measure() {
+      const element = step ? findJourneyTarget(step.target) : null;
+      target.current = element;
+      if (element !== lastTarget) {
+        restoreTarget();
+        lastTarget = element;
+        if (element) {
+          originalDescription = element.getAttribute('aria-describedby');
+          originalTabIndex = element.getAttribute('tabindex');
+          element.setAttribute('aria-describedby', [originalDescription, descriptionId].filter(Boolean).join(' '));
+          // Make highlighted rows reachable without changing their application action.
+          if (element.tabIndex < 0) element.setAttribute('tabindex', '0');
+          element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        }
+      }
+      const rect = element ? visibleJourneyRect(element) : null;
+      const host = Array.from(document.querySelectorAll<HTMLElement>('dialog[open]')).at(-1) ?? document.body;
+      const width = Math.min(344, window.innerWidth - 24);
+      const height = panel.current?.getBoundingClientRect().height ?? Math.min(330, window.innerHeight - 24);
+      const position = journeyPanelPosition(rect, width, height, window.innerWidth, window.innerHeight);
+      const disabled = !!element && (element.matches(':disabled, [aria-disabled="true"]') || !!element.querySelector('input:disabled'));
+      setLayout(old => {
+        const next = { rect, disabled, found: !!element, ...position, host };
+        return old && old.host === host && JSON.stringify({ ...old, host: null }) === JSON.stringify({ ...next, host: null }) ? old : next;
+      });
+    }
+    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(measure); };
+    const clicked = (event: MouseEvent) => {
+      const element = target.current;
+      if (advancing || step?.advance !== 'click' || !element || !(event.target instanceof Node) || !element.contains(event.target) || element.matches(':disabled, [aria-disabled="true"]')) return;
+      // Nested links/buttons may do something different from the highlighted row.
+      const nested = event.target instanceof Element ? event.target.closest('button, a, input, select') : null;
+      if (element.tagName === 'TR' && nested) return;
+      advancing = true;
+      advanceTimer = window.setTimeout(() => setIndex(value => value + 1), 180);
+    };
+    const activateRow = (event: KeyboardEvent) => {
+      const element = target.current;
+      if (element?.tagName === 'TR' && event.target === element && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault(); element.click();
+      }
+    };
+    schedule();
+    // Poll only while a tour is active: handles asynchronous tables, modal portals and permissions.
+    const interval = window.setInterval(measure, 350);
+    document.addEventListener('click', clicked, true);
+    document.addEventListener('keydown', activateRow);
+    window.addEventListener('scroll', schedule, true);
+    window.addEventListener('resize', schedule);
+    window.visualViewport?.addEventListener('resize', schedule);
+    return () => {
+      restoreTarget(); target.current = null;
+      clearInterval(interval); clearTimeout(advanceTimer); cancelAnimationFrame(frame);
+      document.removeEventListener('click', clicked, true);
+      document.removeEventListener('keydown', activateRow);
+      window.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('resize', schedule);
+      window.visualViewport?.removeEventListener('resize', schedule);
+    };
+  }, [step, descriptionId]);
 
-  function goTo(next: number) {
-    setPlaying(false); setClicked(false); setComplete(false); setIndex(next);
-  }
-  function advance() {
-    if (index === steps.length - 1) { setComplete(true); setPlaying(false); }
-    else goTo(index + 1);
-  }
+  useEffect(() => { panel.current?.focus({ preventScroll: true }); }, [layout?.host, complete]);
 
-  return <div className="space-y-5">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <button onClick={onBack} className="flex items-center gap-1 rounded-lg py-2 font-semibold text-sky-800"><ChevronLeft size={18} />Volver a la guía</button>
-      <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-900">Demostración · Sin cambios reales</span>
-    </div>
-    <div className="flex items-center gap-2" aria-label="Progreso del recorrido">
-      {steps.map((item, position) => <button key={position} onClick={() => goTo(position)} aria-label={`Paso ${position + 1}: ${item.action}`} aria-current={!complete && index === position ? 'step' : undefined} className={`h-2 min-w-0 flex-1 rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-700 ${complete || position <= index ? 'bg-sky-700' : 'bg-slate-200'}`} />)}
-    </div>
-    {complete ? <section ref={completion} tabIndex={-1} className="rounded-xl outline-none border border-emerald-200 bg-emerald-50 p-6" role="status">
-      <Check className="mb-3 text-emerald-700" size={32} aria-hidden="true" /><h3 className="text-xl font-bold">¡Recorrido completado!</h3>
-      <p className="mt-3">{guide.result}</p><p className="mt-3 text-sm text-slate-600">Ya puedes seguir estos pasos en el módulo con los permisos de tu cuenta.</p>
-      <button onClick={() => goTo(0)} className="mt-5 flex items-center gap-2 rounded-lg border border-emerald-700 px-4 py-2 font-semibold text-emerald-900"><RotateCcw size={16} />Repetir recorrido</button>
-    </section> : <>
-      <section aria-live="polite" aria-atomic="true"><p className="text-sm font-semibold text-sky-700">Paso {index + 1} de {steps.length}</p><h3 className="mt-1 text-xl font-bold">{step.action}</h3><p className="mt-2 leading-relaxed">{step.description}</p></section>
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50" aria-label={`Vista ilustrativa de ${guide.title}`}>
-        <div className="flex items-center justify-between gap-3 bg-[#284965] px-4 py-3 text-white"><span className="font-semibold">{guide.title}</span><span className="text-xs text-blue-100">Vista ilustrativa</span></div>
-        <div className="grid min-h-60 gap-4 p-4 sm:grid-cols-[140px_1fr]">
-          <ol className="space-y-2 border-b border-slate-200 pb-3 sm:border-b-0 sm:border-r sm:pr-3">{steps.map((item, position) => <li key={position} className={`flex gap-2 rounded-md p-2 text-xs ${position === index ? 'bg-sky-100 font-bold text-sky-900' : 'text-slate-500'}`}><span>{position < index ? <Check size={14} aria-hidden="true" /> : `${position + 1}.`}</span>{item.action}</li>)}</ol>
-          <div className="flex min-w-0 flex-col justify-center rounded-lg border border-slate-200 bg-white p-4">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{index === 0 ? 'Comienza aquí' : 'Siguiente acción'}</p>
-            <p className="mb-5 text-sm text-slate-600">{clicked ? 'Clic demostrado. Revisa la indicación y continúa.' : 'Haz clic en el control resaltado o reproduce el recorrido.'}</p>
-            <div className="relative self-start pb-5 pr-5" key={`${index}-${playing}`}>
-              <button onClick={() => { setClicked(true); setPlaying(false); }} className={`relative rounded-lg border-2 px-4 py-3 text-left font-semibold outline-offset-4 ${clicked ? 'border-emerald-600 bg-emerald-50 text-emerald-900' : 'border-sky-700 bg-sky-900 text-white ring-4 ring-sky-200'}`}>
-                {step.action}{clicked && <Check className="ml-2 inline" size={18} aria-hidden="true" />}
-              </button>
-              {!clicked && <MousePointer2 aria-hidden="true" className={`pointer-events-none absolute bottom-0 right-0 h-8 w-8 fill-white text-slate-900 drop-shadow ${playing ? styles.cursor : ''}`} />}
-            </div>
-            <p role="status" className="min-h-5 text-xs font-medium text-emerald-800">{clicked ? 'Acción simulada: no se enviaron ni guardaron datos.' : ''}</p>
-          </div>
+  if (!layout) return null;
+  const { rect } = layout;
+  const skip = () => { setSkipped(values => [...new Set([...values, index])]); setIndex(value => value + 1); };
+  return createPortal(<div data-journey-overlay className={styles.overlay}>
+    {rect && !complete && <div aria-hidden="true" className={styles.spotlight} style={{ top: rect.top - 3, left: rect.left - 3, width: rect.width + 6, height: rect.height + 6 }} />}
+    <section ref={panel} tabIndex={-1} role="region" aria-labelledby={titleId} className={styles.panel} style={{ left: layout.left, top: layout.top }}>
+      <header className={styles.header}><span>{guide.title} · Recorrido en pantalla</span><button onClick={onClose} aria-label="Cerrar recorrido"><X size={20} /></button></header>
+      {complete ? <div aria-live="polite">
+        <Check size={26} className={styles.success} aria-hidden="true" /><h2 id={titleId}>Terminaste la guía</h2>
+        <p>{skipped.length ? `Omitiste ${skipped.length} paso(s). Puedes repetir el recorrido cuando tengas los datos o permisos necesarios.` : 'Ya recorriste los controles de este módulo. Consulta los avisos de la pantalla para confirmar el resultado de tus acciones.'}</p>
+        <div className={styles.actions}><button onClick={() => { setSkipped([]); setIndex(0); }}>Repetir</button><button className={styles.primary} onClick={onClose}>Cerrar</button></div>
+      </div> : <>
+        <p className={styles.progress}>Paso {index + 1} de {steps.length}</p>
+        <div aria-live="polite" aria-atomic="true"><h2 id={titleId}>{step.title}</h2><p id={descriptionId}>{step.description}</p></div>
+        {!layout.found ? <p role="status" className={styles.notice}>{step.missing} Si hay una ventana abierta, ciérrala para regresar a los controles de la pantalla.</p>
+          : layout.disabled ? <p role="status" className={styles.notice}>El control está deshabilitado. Revisa los campos requeridos y tus permisos antes de usarlo.</p>
+          : step.advance === 'click' ? <p className={styles.hint}><MousePointer2 size={16} aria-hidden="true" />Haz clic en el elemento resaltado para continuar.</p> : null}
+        {layout.found && !layout.disabled && <button className={styles.focus} onClick={() => { target.current?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }); target.current?.focus({ preventScroll: true }); }}>Ir al control resaltado</button>}
+        <div className={styles.actions}>
+          <button disabled={index === 0} onClick={() => setIndex(value => value - 1)}><ChevronLeft size={16} aria-hidden="true" />Anterior</button>
+          {step.advance === 'manual' && layout.found ? <button className={styles.primary} onClick={() => setIndex(value => value + 1)}>{index === steps.length - 1 ? 'Terminar guía' : 'Siguiente'}</button> : <button onClick={skip}>Omitir paso</button>}
         </div>
-      </section>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <button disabled={index === 0} onClick={() => goTo(index - 1)} className="flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 font-semibold disabled:opacity-40"><ChevronLeft size={16} />Anterior</button>
-        <button onClick={() => { setPlaying(!playing); setClicked(false); }} className="flex items-center gap-2 rounded-lg px-3 py-2 font-semibold text-sky-800">{playing ? <Pause size={16} /> : <Play size={16} />}{playing ? 'Pausar' : 'Reproducir'}</button>
-        <button onClick={advance} className="flex items-center gap-1 rounded-lg bg-sky-900 px-3 py-2 font-semibold text-white">{index === steps.length - 1 ? 'Finalizar' : 'Siguiente'}<ChevronRight size={16} /></button>
-      </div>
-    </>}
-    <p className="text-xs leading-relaxed text-slate-500">Los controles son ilustrativos. Su ubicación y disponibilidad pueden variar según tus permisos y los datos del módulo.</p>
-  </div>;
+        <p className={styles.footnote}>Estás en el módulo real. La guía no hace clic ni guarda por ti. Esc cierra el recorrido.</p>
+      </>}
+    </section>
+  </div>, layout.host);
 }

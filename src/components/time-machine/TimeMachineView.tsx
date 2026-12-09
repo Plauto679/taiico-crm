@@ -97,6 +97,7 @@ export function TimeMachineView({ initialCatalog }: { initialCatalog: TimeMachin
                             <button
                                 type="button"
                                 key={source.key}
+                                data-journey="backup-source"
                                 onClick={() => { setSourceKey(source.key); setError(''); setSuccess(''); }}
                                 className={`w-full rounded-xl border p-3 text-left transition ${source.key === selectedSource?.key ? 'border-blue-500 bg-blue-50 shadow-sm' : 'border-transparent bg-white hover:border-slate-200'}`}
                             >

@@ -1,14 +1,20 @@
-.cursor {
-  animation: demonstrate-click 6.5s ease-in-out infinite;
-}
-
-@keyframes demonstrate-click {
-  0%, 10% { transform: translate(12px, 10px); }
-  30% { transform: translate(-16px, -20px) scale(1); }
-  37% { transform: translate(-16px, -20px) scale(.8); }
-  45%, 100% { transform: translate(-16px, -20px) scale(1); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cursor { animation: none; }
-}
+.overlay { position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; }
+.spotlight { position: fixed; border: 3px solid #38bdf8; border-radius: 8px; box-shadow: 0 0 0 9999px rgb(15 23 42 / 48%), 0 0 0 5px rgb(255 255 255 / 80%); pointer-events: none; }
+.panel { position: fixed; box-sizing: border-box; width: min(344px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; border: 1px solid #bae6fd; border-radius: 16px; background: white; color: #1e293b; padding: 18px; box-shadow: 0 16px 48px #0f172a55; font-size: 14px; line-height: 1.5; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #075985; font-size: 12px; font-weight: 600; }
+.panel button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 36px; border-radius: 8px; padding: 6px 10px; cursor: pointer; font-weight: 600; }
+.panel button:hover { background: #f0f9ff; }
+.panel button:focus-visible { outline: 2px solid #0284c7; outline-offset: 2px; }
+.panel button:disabled { opacity: .4; cursor: default; }
+.panel h2 { font-size: 18px; font-weight: 700; margin: 6px 0; }
+.panel p { margin: 10px 0; }
+.panel .progress { color: #0369a1; font-size: 12px; font-weight: 600; }
+.actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 16px; }
+.panel .primary { background: #075985; color: white; }
+.panel .primary:hover { background: #0c4a6e; }
+.notice { background: #fffbeb; color: #92400e; border-radius: 8px; padding: 10px; font-size: 12px; }
+.hint { display: flex; align-items: center; gap: 8px; color: #075985; }
+.panel .focus { font-size: 12px; color: #075985; text-decoration: underline; }
+.panel .footnote { color: #64748b; font-size: 11px; margin: 14px 0 0; }
+.success { color: #047857; margin-top: 12px; }
+@media (max-width: 480px) { .panel { padding: 12px; font-size: 13px; max-height: min(420px, calc(100dvh - 24px)); } .panel h2 { font-size: 16px; } }
