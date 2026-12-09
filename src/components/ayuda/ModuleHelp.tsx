@@ -25,8 +25,8 @@ function ModuleHelpButton({ guide }: { guide: HelpGuide }) {
     return () => { active = false; window.removeEventListener('focus', refresh); };
   }, [guide.id]);
   if (!allowed) return null;
-  return <div className="flex min-h-14 shrink-0 items-center justify-end border-b border-white/15 bg-[#284965] py-2 pl-16 pr-4">
-    <button onClick={() => setOpen(true)} aria-haspopup="dialog" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white"><CircleHelp className="h-5 w-5" aria-hidden="true" />¿Cómo usar este módulo?</button>
+  return <>
+    <button onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label="¿Cómo usar este módulo?" title="¿Cómo usar este módulo?" className="fixed right-4 top-4 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-white/30 bg-sky-900 text-white shadow-lg transition-colors hover:bg-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"><CircleHelp className="h-6 w-6" aria-hidden="true" /></button>
     {open && <HelpDialog guide={guide} onClose={() => setOpen(false)} />}
-  </div>;
+  </>;
 }
