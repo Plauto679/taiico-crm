@@ -1,0 +1,14 @@
+.cursor {
+  animation: demonstrate-click 6.5s ease-in-out infinite;
+}
+
+@keyframes demonstrate-click {
+  0%, 10% { transform: translate(12px, 10px); }
+  30% { transform: translate(-16px, -20px) scale(1); }
+  37% { transform: translate(-16px, -20px) scale(.8); }
+  45%, 100% { transform: translate(-16px, -20px) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cursor { animation: none; }
+}
