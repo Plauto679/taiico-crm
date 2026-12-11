@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useState, useEffect, useRef } from 'react';
 import { CollectionFollowUp, CollectionFollowUpContext, CollectionMailDraft } from '@/lib/types/cobranza';
 import { prepareCollectionMail, sendCollectionMail } from '@/modules/cobranza/service';
 
@@ -13,6 +13,8 @@ export function CollectionMailComposer({ context, policy, disabled, onBusy, onSe
     const [error, setError] = useState('');
     const [sent, setSent] = useState(false);
     const [attempted, setAttempted] = useState(false);
+    const initialized = useRef(false);
+    useEffect(() => { if (!initialized.current) { initialized.current = true; void prepare(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
     const inputClass = 'mt-1 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-900 disabled:bg-slate-100';
 
     async function prepare() {
@@ -33,7 +35,7 @@ export function CollectionMailComposer({ context, policy, disabled, onBusy, onSe
         finally { setBusy(false); onBusy(false); }
     }
 
-    return <section className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4" aria-label="Aviso de cancelación por correo">
+    return <section className="space-y-3" aria-label="Aviso de cancelación por correo">
         <h3 className="font-semibold">Aviso de cancelación por correo</h3>
         {!draft && <><p className="text-sm text-slate-600">Revisa el mensaje y el correo del cliente antes de enviarlo desde tu cuenta configurada.</p>
             <button type="button" disabled={disabled || busy} onClick={prepare} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Preparando…' : 'Enviar aviso de cancelación'}</button></>}
@@ -42,7 +44,7 @@ export function CollectionMailComposer({ context, policy, disabled, onBusy, onSe
             <label className="block text-sm font-medium">Correo del cliente<input type="email" required maxLength={254} value={draft.to} disabled={busy || attempted} onChange={event => setDraft({ ...draft, to: event.target.value })} placeholder="cliente@ejemplo.com" className={inputClass} /></label>
             {!draft.to && <p className="text-xs text-amber-900">No hay un correo disponible. Introduce y verifica el correo del cliente para este envío.</p>}
             <label className="block text-sm font-medium">Asunto<input required maxLength={250} value={draft.subject} disabled={busy || attempted} onChange={event => setDraft({ ...draft, subject: event.target.value })} className={inputClass} /></label>
-            <label className="block text-sm font-medium">Mensaje<textarea required maxLength={10000} rows={8} value={draft.body} disabled={busy || attempted} onChange={event => setDraft({ ...draft, body: event.target.value })} className={inputClass} /></label>
+            <label className="block text-sm font-medium">Mensaje<textarea aria-label="Mensaje" required maxLength={10000} rows={8} value={draft.body} disabled={busy || attempted} onChange={event => setDraft({ ...draft, body: event.target.value })} className={inputClass} /></label>
             <p className="text-xs text-slate-600">Al enviar, se registrarán automáticamente el destinatario, el mensaje, la fecha y tu usuario en la bitácora.</p>
             <div className="flex flex-wrap gap-2">
                 <button disabled={disabled || busy || !draft.to.trim() || !draft.subject.trim() || !draft.body.trim()} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Enviando…' : attempted ? 'Reintentar / recuperar registro' : 'Enviar correo y registrar'}</button>

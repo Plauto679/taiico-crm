@@ -324,6 +324,9 @@ async def get_cobranza_vida(
                 com = float(pay.paid_amount) * pct if pay.paid_amount else 0.0 # Sura percentage is often absolute decimal
                 
                 results.append({
+                    "Inicio Vigencia": format_date(pol.effective_start_date) if not (pol.metadata_json or {}).get('provisional') else None,
+                    "Fin Vigencia": format_date(pol.effective_end_date) if not (pol.metadata_json or {}).get('provisional') else None,
+                    "Pagado Hasta": (pol.metadata_json or {}).get('paid_until_date'),
                     "Daños/Vida": "Vida",
                     "Grupo": "",
                     "Oficina": "Oficina SURA",
@@ -356,6 +359,9 @@ async def get_cobranza_vida(
                 prospectador = pol.client.metadata_json.get("prospectador", "") if pol.client else ""
                 
                 results.append({
+                    "Inicio Vigencia": format_date(pol.effective_start_date),
+                    "Fin Vigencia": format_date(pol.effective_end_date),
+                    "Pagado Hasta": (pol.metadata_json or {}).get('paid_until_date'),
                     "CIA": "AARCO",
                     "NUM_POL": pol.policy_number,
                     "CLIENTE": pol.client.full_name if pol.client else "CLIENTE",
@@ -439,6 +445,9 @@ async def get_cobranza_gmm(
                 com = float(pay.paid_amount) * pct if pay.paid_amount else 0.0
                 
                 results.append({
+                    "Inicio Vigencia": format_date(pol.effective_start_date) if not (pol.metadata_json or {}).get('provisional') else None,
+                    "Fin Vigencia": format_date(pol.effective_end_date) if not (pol.metadata_json or {}).get('provisional') else None,
+                    "Pagado Hasta": (pol.metadata_json or {}).get('paid_until_date'),
                     "Daños/Vida": "Vida",
                     "Grupo": "",
                     "Oficina": "Oficina SURA",

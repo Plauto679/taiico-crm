@@ -96,3 +96,28 @@ def test_metlife_visibility_uses_scoped_base():
     with pytest.raises(service.HTTPException) as error:
         service.visible_policies('SURA', 'VIDA', profile)
     assert error.value.status_code == 422
+
+
+@pytest.mark.parametrize('insurer,branch', [('Metlife', 'VIDA'), ('Metlife', 'GMM'), ('SURA', 'GENERAL'), ('AARCO_AXA', 'GENERAL')])
+def test_follow_up_status_survives_notice_and_can_be_changed(api, insurer, branch):
+    client, _, _, _ = api
+    data = {**payload(), 'insurer': insurer, 'branch': branch, 'outcome': 'Pagado', 'comment': ''}
+    saved = client.post('/cobranza/follow-ups', json=data)
+    assert saved.status_code == 201
+    query = {'insurer': insurer, 'branch': branch}
+    assert client.post('/cobranza/follow-ups', json={**payload(), **query}).status_code == 201
+    summary = client.get('/cobranza/follow-ups', params=query).json()['summaries']['000123']
+    assert summary['latest']['outcome'] == 'Aviso de cancelación'
+    assert summary['follow_up']['outcome'] == 'Pagado'
+    data['outcome'] = 'Cliente da promesa de pago'
+    assert client.post('/cobranza/follow-ups', json=data).status_code == 201
+    assert client.get('/cobranza/follow-ups', params=query).json()['summaries']['000123']['follow_up']['outcome'] == data['outcome']
+
+
+@pytest.mark.parametrize('status', sorted(service.FOLLOW_UP_STATUSES))
+def test_new_statuses_and_other_detail_validation(api, status):
+    client = api[0]
+    data = {**payload(), 'outcome': status, 'comment': '  '}
+    assert client.post('/cobranza/follow-ups', json=data).status_code == (422 if status == 'Otras' else 201)
+    data['comment'] = 'Cliente solicita que lo contactemos la próxima semana.'
+    assert client.post('/cobranza/follow-ups', json=data).status_code == 201

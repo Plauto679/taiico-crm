@@ -6,7 +6,7 @@ import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 
 from database import AuditLog, SessionLocal, Policy, Payment
 from services.auth import AccessProfile
@@ -18,6 +18,7 @@ router = APIRouter()
 Insurer = Literal['Metlife', 'SURA', 'AARCO_AXA']
 Branch = Literal['VIDA', 'GMM', 'GENERAL']
 ACTION = 'collection_follow_up'
+FOLLOW_UP_STATUSES = frozenset(['Pendiente por contactar al cliente', 'Cliente da promesa de pago', 'En espera de respuesta del cliente', 'El cliente no pagará', 'Hacer plan de pagos para el cliente', 'El cliente solicita cambios a su póliza', 'Pagado', 'Otras'])
 
 
 class FollowUpInput(BaseModel):
@@ -26,8 +27,14 @@ class FollowUpInput(BaseModel):
     branch: Branch
     policy_number: str = Field(min_length=1, max_length=255)
     channel: Literal['Correo electrónico', 'WhatsApp', 'Llamada', 'Otro']
-    outcome: Literal['Contacto realizado', 'Sin respuesta', 'Aviso de cancelación', 'Promesa de pago', 'Nota interna']
-    comment: str = Field(min_length=1, max_length=5000)
+    outcome: Literal['Contacto realizado', 'Sin respuesta', 'Aviso de cancelación', 'Promesa de pago', 'Nota interna', 'Pendiente por contactar al cliente', 'Cliente da promesa de pago', 'En espera de respuesta del cliente', 'El cliente no pagará', 'Hacer plan de pagos para el cliente', 'El cliente solicita cambios a su póliza', 'Pagado', 'Otras']
+    comment: str = Field(default='', max_length=5000)
+
+    @model_validator(mode='after')
+    def require_details(self):
+        if self.outcome in ('Otras', 'Contacto realizado', 'Sin respuesta', 'Aviso de cancelación', 'Promesa de pago', 'Nota interna') and not self.comment:
+            raise ValueError('Detalla el estatus cuando seleccionas Otras o registras una gestión anterior.')
+        return self
 
 
 def entity_key(insurer, branch, policy_number):
@@ -92,6 +99,8 @@ def get_follow_ups(
                 if policy not in summaries:
                     summaries[policy] = {'count': 0, 'latest': serialize(event)}
                 summaries[policy]['count'] += 1
+                if event.changes_json['outcome'] in FOLLOW_UP_STATUSES and 'follow_up' not in summaries[policy]:
+                    summaries[policy]['follow_up'] = serialize(event)
     return {'summaries': summaries}
 
 

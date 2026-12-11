@@ -1,5 +1,7 @@
 'use client';
 
+import { COLLECTION_STATUSES } from '@/lib/collection-statuses';
+import { CollectionDates, CollectionFilter, collectionRowClass, paidUntil, matchesCollectionFilter, mexicoToday, anniversaryDays } from '@/lib/collection-filters';
 import { useEffect, useState } from 'react';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { CobranzaMetlifeBase, CobranzaSura, CobranzaAarco } from '@/lib/types/cobranza';
@@ -14,11 +16,20 @@ interface CobranzaViewProps {
     suraData?: CobranzaSura[];
     aarcoData?: CobranzaAarco[];
     insurer?: string;
+    initialStart?: string;
+    initialEnd?: string;
 }
 
-export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarcoData = [], insurer = 'Metlife' }: CobranzaViewProps) {
+export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarcoData = [], insurer = 'Metlife', initialStart = '', initialEnd = '' }: CobranzaViewProps) {
     const [activeTab, setActiveTab] = useState<'VIDA' | 'GMM'>('VIDA');
 
+    const [filter, setFilter] = useState<CollectionFilter>(initialStart || initialEnd ? 'range' : 'all');
+    const [start, setStart] = useState(initialStart);
+    const [end, setEnd] = useState(initialEnd);
+    const [range, setRange] = useState({ start: initialStart, end: initialEnd });
+    const [month, setMonth] = useState('');
+    const [today, setToday] = useState(() => mexicoToday());
+    useEffect(() => { const timer = setInterval(() => setToday(mexicoToday()), 60000); return () => clearInterval(timer); }, []);
     const branch = insurer === 'Metlife' ? activeTab : 'GENERAL';
     const context: CollectionFollowUpContext = { insurer, branch };
     const contextKey = `${insurer}:${branch}`;
@@ -61,20 +72,36 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
         };
     }
 
+    function followUpColumns<T extends CollectionDates>(number: (row: T) => string, name: (row: T) => string): Column<T>[] {
+        return [{ header: 'Seguimiento', accessorKey: row => summaries[number(row).trim()]?.follow_up?.outcome || 'Sin seguimiento',
+            cell: row => <button type="button" className="max-w-64 whitespace-normal text-left text-blue-800 underline" onClick={() => setSelected({ policy: number(row).trim(), client: name(row), key: contextKey })}>{summaries[number(row).trim()]?.follow_up?.outcome || 'Sin seguimiento'}</button> },
+            { header: 'Días al aniversario', accessorKey: row => anniversaryDays(row, today) ?? 'Sin fecha' }];
+    }
+    function filtered<T extends CollectionDates>(rows: T[], number: (row: T) => string, rangeDate: (row: T) => string | null | undefined): T[] {
+        if (filter === 'supervision' && (summariesLoading || summaryError)) return [];
+        return rows.filter(row => matchesCollectionFilter(row, filter, today, { month, ...range, rangeDate: rangeDate(row), followUp: summaries[number(row).trim()]?.follow_up?.outcome }));
+    }
+    const visibleVida = filtered(vidaData, row => row['# de Póliza'], row => row['Pagado Hasta']);
+    const visibleGmm = filtered(gmmData, row => row['# de Póliza'], row => row['Pagado Hasta']);
+    const visibleSura = filtered(suraData, row => row['Póliza'], row => row['Fecha aplicación de la póliza']);
+    const visibleAarco = filtered(aarcoData, row => row.NUM_POL, row => row.F_COBRO);
+    const activeRows = insurer === 'Metlife' ? (activeTab === 'VIDA' ? vidaData : gmmData) : insurer === 'SURA' ? suraData : aarcoData;
+    const filterButton = (active: boolean) => `rounded-lg border px-3 py-2 text-sm font-semibold ${active ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-blue-50'}`;
+
     const handleExport = () => {
         let data: (CobranzaMetlifeBase | CobranzaSura | CobranzaAarco)[] = [];
         let prefix = '';
 
         if (insurer === 'Metlife') {
-            data = activeTab === 'VIDA' ? vidaData : gmmData.map(row =>
+            data = activeTab === 'VIDA' ? visibleVida : visibleGmm.map(row =>
                 Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'Pagado Hasta'))
             ) as CobranzaMetlifeBase[];
             prefix = `Cobranza_Metlife_${activeTab}`;
         } else if (insurer === 'SURA') {
-            data = suraData;
+            data = visibleSura;
             prefix = `Cobranza_SURA`;
         } else if (insurer === 'AARCO_AXA') {
-            data = aarcoData;
+            data = visibleAarco;
             prefix = `Cobranza_AARCO_AXA`;
         }
 
@@ -95,7 +122,7 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
         ...(['Clave Agente', 'Agente', 'Promotoría', 'RFC'] as const)
             .map(key => ({ header: key, accessorKey: key })),
     ];
-    const vidaColumns = [...baseColumns.slice(0, 2), historyColumn<CobranzaMetlifeBase>(row => row['# de Póliza'], row => row.Contratante || ''), ...baseColumns.slice(2)];
+    const vidaColumns = [...baseColumns.slice(0, 2), historyColumn<CobranzaMetlifeBase>(row => row['# de Póliza'], row => row.Contratante || ''), ...followUpColumns<CobranzaMetlifeBase>(row => row['# de Póliza'], row => row.Contratante || ''), ...baseColumns.slice(2)];
     const gmmColumns: Column<CobranzaMetlifeBase>[] = vidaColumns
         .filter(column => column.accessorKey !== 'Prima Modal')
         .flatMap(column => column.accessorKey === 'Pagado Hasta' ? [
@@ -106,6 +133,7 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
 
     // 'Póliza', 'Contratante', 'Ramo', 'Prima Total', 'Prima Neta', '% Comisión pagado', 'Monto Comisión Neta', 'Total Comisión pagado' & 'Fecha aplicación de la póliza'
     const suraColumns = [
+        ...followUpColumns<CobranzaSura>(row => row['Póliza'], row => row.Contratante),
         historyColumn<CobranzaSura>(row => row['Póliza'], row => row.Contratante),
         { header: 'Póliza', accessorKey: 'Póliza' as keyof CobranzaSura },
         { header: 'Contratante', accessorKey: 'Contratante' as keyof CobranzaSura },
@@ -149,6 +177,7 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
     ];
 
     const aarcoColumns = [
+        ...followUpColumns<CobranzaAarco>(row => row.NUM_POL, row => row.CLIENTE),
         historyColumn<CobranzaAarco>(row => row.NUM_POL, row => row.CLIENTE),
         { header: 'CIA', accessorKey: 'CIA' as keyof CobranzaAarco },
         { header: 'Póliza', accessorKey: 'NUM_POL' as keyof CobranzaAarco },
@@ -187,6 +216,21 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
 
     return (
         <div className="flex flex-col h-full space-y-4">
+            <div className="flex-none space-y-3 rounded-xl bg-white p-4 text-slate-900">
+                <div className="flex flex-wrap items-end gap-3">
+                    <label className="text-sm">{insurer === 'Metlife' ? 'Pagado Hasta desde' : 'Fecha desde'}<input aria-label="Fecha desde" type="date" value={start} onChange={event => setStart(event.target.value)} className="mt-1 block rounded border p-2" /></label>
+                    <label className="text-sm">{insurer === 'Metlife' ? 'Pagado Hasta hasta' : 'Fecha hasta'}<input aria-label="Fecha hasta" type="date" value={end} onChange={event => setEnd(event.target.value)} className="mt-1 block rounded border p-2" /></label>
+                    <button disabled={Boolean(start && end && start > end)} onClick={() => { setRange({ start, end }); setFilter(start || end ? 'range' : 'all'); }} className={filterButton(filter === 'range')}>Filtrar fechas</button>
+                    <label className="text-sm">Mes de emisión<select aria-label="Mes de emisión" value={filter === 'month' ? month : ''} onChange={event => { setMonth(event.target.value); setFilter(event.target.value ? 'month' : 'all'); }} className="mt-1 block rounded border p-2"><option value="">Todos los meses</option>{Array.from({ length: 12 }, (_, i) => <option key={i} value={String(i + 1).padStart(2, '0')}>{new Intl.DateTimeFormat('es-MX', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, i, 1)))}</option>)}</select></label>
+                    <button aria-pressed={filter === 'pending'} onClick={() => setFilter(filter === 'pending' ? 'all' : 'pending')} className={filterButton(filter === 'pending')}>Pago pendiente</button>
+                    <button aria-pressed={filter === 'supervision'} disabled={summariesLoading || Boolean(summaryError)} onClick={() => setFilter(filter === 'supervision' ? 'all' : 'supervision')} className={filterButton(filter === 'supervision')}>Supervisión Flor</button>
+                    <button onClick={() => { setFilter('all'); setStart(''); setEnd(''); setMonth(''); setRange({ start: '', end: '' }); }} className={filterButton(filter === 'all')}>Ver todas</button>
+                </div>
+                {start && end && start > end && <p role="alert" className="text-sm text-red-700">La fecha inicial no puede ser posterior a la final.</p>}
+                {filter === 'pending' && activeRows.length > 0 && !activeRows.some(row => paidUntil(row)) && <p role="status" className="text-sm text-amber-800">La base de esta aseguradora no contiene fechas de Pagado Hasta disponibles para este filtro.</p>}
+                <p className="text-xs text-slate-600">Los filtros se aplican por separado. Emisión: Inicio de Vigencia. Aniversario: día y mes de emisión en el año actual.</p>
+                <div className="flex flex-wrap gap-3 text-xs"><span className="rounded bg-green-100 px-2 py-1 text-green-900">Verde: 30 días o más</span><span className="rounded bg-amber-100 px-2 py-1 text-amber-900">Amarillo: de 0 a 29 días</span><span className="rounded bg-red-100 px-2 py-1 text-red-900">Rojo: aniversario vencido</span><span className="px-2 py-1">Sin fecha: sin color</span></div>
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-2 flex-none">
                 <div className="flex min-w-0 space-x-2 sm:space-x-4">
                     {insurer === 'Metlife' && (
@@ -226,19 +270,19 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
 
             {summaryError && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">No se pudo cargar el resumen de la bitácora. {summaryError} <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Reintentar</button></div>}
             {selected?.key === contextKey && <CollectionHistoryModal key={`${contextKey}:${selected.policy}`} context={context} policy={selected.policy} client={selected.client} onClose={() => setSelected(null)} onSaved={(entry, count) => {
-                setSummaryState(current => ({ key: contextKey, data: { ...(current.key === contextKey ? current.data : {}), [entry.policy_number]: { latest: entry, count } }, error: current.error }));
+                setSummaryState(current => ({ key: contextKey, data: { ...(current.key === contextKey ? current.data : {}), [entry.policy_number]: { latest: entry, count, follow_up: COLLECTION_STATUSES.some(status => status === entry.outcome) ? entry : current.data[entry.policy_number]?.follow_up } }, error: current.error }));
             }} />}
             <div className="flex-1 min-h-0 overflow-hidden">
                 {insurer === 'Metlife' ? (
                     activeTab === 'VIDA' ? (
-                        <DataTable data={vidaData} columns={vidaColumns} className="h-full overflow-auto" />
+                        <DataTable key={`${contextKey}:${filter}:${month}`} pageSize={100} data={visibleVida} rowClassName={row => collectionRowClass(row, today)} columns={vidaColumns} className="h-full overflow-auto" />
                     ) : (
-                        <DataTable data={gmmData} columns={gmmColumns} className="h-full overflow-auto" />
+                        <DataTable key={`${contextKey}:${filter}:${month}`} pageSize={100} data={visibleGmm} rowClassName={row => collectionRowClass(row, today)} columns={gmmColumns} className="h-full overflow-auto" />
                     )
                 ) : insurer === 'SURA' ? (
-                    <DataTable data={suraData} columns={suraColumns} className="h-full overflow-auto" />
+                    <DataTable key={`${contextKey}:${filter}:${month}`} pageSize={100} data={visibleSura} rowClassName={row => collectionRowClass(row, today)} columns={suraColumns} className="h-full overflow-auto" />
                 ) : (
-                    <DataTable data={aarcoData} columns={aarcoColumns} className="h-full overflow-auto" />
+                    <DataTable key={`${contextKey}:${filter}:${month}`} pageSize={100} data={visibleAarco} rowClassName={row => collectionRowClass(row, today)} columns={aarcoColumns} className="h-full overflow-auto" />
                 )}
             </div>
         </div>

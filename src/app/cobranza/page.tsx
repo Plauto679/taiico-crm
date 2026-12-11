@@ -1,7 +1,6 @@
 import { fetchFromApi } from '@/lib/api';
 import { getCobranzaVida, getMetlifeCollectionBase } from '@/modules/cobranza/service';
 import { CobranzaView } from '@/components/cobranza/CobranzaView';
-import { DateRangeFilter } from '@/components/ui/DateRangeFilter';
 import { CobranzaMetlifeBase, CobranzaSura, CobranzaAarco } from '@/lib/types/cobranza';
 import Link from 'next/link';
 
@@ -29,15 +28,15 @@ export default async function CobranzaPage({
     if (insurer === 'Metlife') {
         // Fetch Metlife Data
         [vidaData, gmmData] = await Promise.all([
-            getMetlifeCollectionBase('VIDA', startDate, endDate),
-            getMetlifeCollectionBase('GMM', startDate, endDate),
+            getMetlifeCollectionBase('VIDA'),
+            getMetlifeCollectionBase('GMM'),
         ]);
     } else if (insurer === 'SURA') {
         // Fetch SURA Data
-        suraData = await getCobranzaVida(startDate, endDate, insurer) as CobranzaSura[];
+        suraData = await getCobranzaVida(undefined, undefined, insurer) as CobranzaSura[];
     } else if (insurer === 'AARCO_AXA') {
         // Fetch AARCO & AXA Data
-        aarcoData = (await getCobranzaVida(startDate, endDate, insurer)) as unknown as CobranzaAarco[];
+        aarcoData = (await getCobranzaVida(undefined, undefined, insurer)) as unknown as CobranzaAarco[];
     }
 
     return (
@@ -63,13 +62,13 @@ export default async function CobranzaPage({
                     </div>
                 </div>
 
-                <DateRangeFilter
-                    startLabel={insurer === 'Metlife' ? 'Pagado Hasta desde' : 'Fecha Inicio'}
-                    endLabel={insurer === 'Metlife' ? 'Pagado Hasta hasta' : 'Fecha Fin'}
-                />
+
             </div>
             <div className="flex-1 min-h-0 px-4 pb-4 sm:px-8 sm:pb-8">
                 <CobranzaView
+                    key={insurer}
+                    initialStart={startDate}
+                    initialEnd={endDate}
                     vidaData={vidaData}
                     gmmData={gmmData}
                     suraData={suraData}

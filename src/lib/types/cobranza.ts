@@ -1,3 +1,6 @@
+import type { CollectionDates } from '@/lib/collection-filters';
+import type { CollectionStatus } from '@/lib/collection-statuses';
+
 export interface CobranzaVida {
     '# de Póliza': string | number;
     'Producto': string;
@@ -22,7 +25,7 @@ export interface CobranzaGMM {
     'IVA Causado': number;
 }
 
-export interface CobranzaSura {
+export interface CobranzaSura extends CollectionDates {
     'Daños/Vida': string;
     'Grupo': string;
     'Oficina': string;
@@ -44,7 +47,7 @@ export interface CobranzaSura {
     'Fecha aplicación de la póliza': string;
 }
 
-export interface CobranzaAarco {
+export interface CobranzaAarco extends CollectionDates {
     'CIA': string;
     'NUM_POL': string;
     'CLIENTE': string;
@@ -56,7 +59,7 @@ export interface CobranzaAarco {
     '$ COMISION PROSPECTADOR': number;
 }
 
-export interface CobranzaMetlifeBase {
+export interface CobranzaMetlifeBase extends CollectionDates {
     '# de Póliza': string;
     'Contratante': string | null;
     'RFC': string | null;
@@ -86,13 +89,14 @@ export interface CollectionFollowUp {
     username: string;
     policy_number: string;
     channel: 'Correo electrónico' | 'WhatsApp' | 'Llamada' | 'Otro';
-    outcome: 'Contacto realizado' | 'Sin respuesta' | 'Aviso de cancelación' | 'Promesa de pago' | 'Nota interna';
+    outcome: CollectionStatus | 'Contacto realizado' | 'Sin respuesta' | 'Aviso de cancelación' | 'Promesa de pago' | 'Nota interna';
     comment: string;
 }
 
 export interface CollectionFollowUpSummary {
     count: number;
     latest: CollectionFollowUp;
+    follow_up?: CollectionFollowUp;
 }
 
 export interface CollectionFollowUpContext {

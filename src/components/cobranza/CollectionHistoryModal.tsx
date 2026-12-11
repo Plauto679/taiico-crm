@@ -1,5 +1,6 @@
 'use client';
 
+import { COLLECTION_STATUSES } from '@/lib/collection-statuses';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { CollectionWhatsAppComposer } from './CollectionWhatsAppComposer';
 import { CollectionMailComposer } from './CollectionMailComposer';
@@ -20,6 +21,9 @@ export function CollectionHistoryModal({ context, policy, client, onClose, onSav
     const [canOperate, setCanOperate] = useState(false);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
+    const [action, setAction] = useState<'mail' | 'whatsapp' | null>(null);
+    const actionDialog = useRef<HTMLDialogElement>(null);
+    useEffect(() => { if (action) actionDialog.current?.showModal(); }, [action]);
     const [sendingMail, setSendingMail] = useState(false);
     const [sendingWhatsApp, setSendingWhatsApp] = useState(false);
     const busy = saving || sendingMail || sendingWhatsApp;
@@ -27,7 +31,7 @@ export function CollectionHistoryModal({ context, policy, client, onClose, onSav
     const [saveError, setSaveError] = useState('');
     const [attempt, setAttempt] = useState(0);
     const [channel, setChannel] = useState<CollectionFollowUp['channel']>('Correo electrónico');
-    const [outcome, setOutcome] = useState<CollectionFollowUp['outcome']>('Contacto realizado');
+    const [outcome, setOutcome] = useState<CollectionFollowUp['outcome']>('Pendiente por contactar al cliente');
     const [comment, setComment] = useState('');
     const { insurer, branch } = context;
 
@@ -38,7 +42,9 @@ export function CollectionHistoryModal({ context, policy, client, onClose, onSav
     useEffect(() => {
         let active = true;
         getCollectionFollowUps({ insurer, branch }, policy).then(response => {
-            if (active) { setHistory(response.entries); setCanOperate(response.can_operate); }
+            if (active) { setHistory(response.entries); setCanOperate(response.can_operate);
+                const current = response.entries.find(entry => COLLECTION_STATUSES.some(status => status === entry.outcome));
+                if (current) setOutcome(current.outcome); }
         }).catch(error => { if (active) setLoadError(error instanceof Error ? error.message : 'No fue posible consultar la bitácora.'); })
             .finally(() => { if (active) setLoading(false); });
         return () => { active = false; };
@@ -46,7 +52,7 @@ export function CollectionHistoryModal({ context, policy, client, onClose, onSav
 
     async function save(event: FormEvent) {
         event.preventDefault();
-        if (!comment.trim() || saving) return;
+        if ((outcome === 'Otras' && !comment.trim()) || busy) return;
         setSaving(true); setSaveError('');
         try {
             const entry = await createCollectionFollowUp(context, { policy_number: policy, channel, outcome, comment: comment.trim() });
@@ -68,24 +74,31 @@ export function CollectionHistoryModal({ context, policy, client, onClose, onSav
             <div className="space-y-5 p-5">
                 {loading && <p role="status" className="flex items-center gap-2"><Loader2 className="animate-spin" size={18} /> Cargando historial…</p>}
                 {loadError && <div role="alert" className="rounded bg-red-50 p-3 text-sm text-red-700">{loadError}<button className="ml-3 underline" onClick={() => { setLoadError(''); setLoading(true); setAttempt(value => value + 1); }}>Reintentar</button></div>}
-                {!loading && !loadError && canOperate && <CollectionMailComposer context={context} policy={policy} disabled={saving || sendingWhatsApp} onBusy={setSendingMail} onSent={entry => {
+                {!loading && !loadError && canOperate && <div className="flex flex-wrap gap-2">
+                    <button type="button" disabled={busy} onClick={() => setAction('mail')} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Aviso de cancelación por correo</button>
+                    <button type="button" disabled={busy} onClick={() => setAction('whatsapp')} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Aviso por WhatsApp</button>
+                </div>}
+                {action && <dialog ref={actionDialog} aria-label={action === 'mail' ? 'Redactar aviso de cancelación' : 'Preparar aviso por WhatsApp'} onCancel={event => { event.preventDefault(); if (!busy) setAction(null); }} className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-xl bg-white p-5 text-slate-900 shadow-xl backdrop:bg-black/50">
+                    <div className="mb-4 flex items-center justify-between"><h3 className="text-lg font-semibold">{action === 'mail' ? 'Redactar correo' : 'Aviso por WhatsApp'}</h3><button type="button" disabled={busy} aria-label="Cerrar aviso" onClick={() => setAction(null)}><X size={22} /></button></div>
+                {action === 'mail' && <CollectionMailComposer context={context} policy={policy} disabled={saving || sendingWhatsApp} onBusy={setSendingMail} onSent={entry => {
                     const entries = [entry, ...history.filter(item => item.id !== entry.id)];
                     setHistory(entries); onSaved(entry, entries.length);
                 }} />}
-                {!loading && !loadError && canOperate && <CollectionWhatsAppComposer context={context} policy={policy} disabled={saving || sendingMail} onBusy={setSendingWhatsApp} onSent={entry => {
+                {action === 'whatsapp' && <CollectionWhatsAppComposer context={context} policy={policy} disabled={saving || sendingMail} onBusy={setSendingWhatsApp} onSent={entry => {
                     const entries = [entry, ...history.filter(item => item.id !== entry.id)];
                     setHistory(entries); onSaved(entry, entries.length);
                 }} />}
+                </dialog>}
                 {!loading && !loadError && canOperate && <form onSubmit={save} className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4">
                     <h3 className="font-semibold">Agregar seguimiento</h3>
                     <p className="text-xs text-slate-600">Registra la gestión realizada. Guardar esta nota no envía mensajes al cliente.</p>
                     <div className="grid gap-3 sm:grid-cols-2">
                         <label className="text-sm font-medium">Medio de contacto<select value={channel} disabled={busy} onChange={event => setChannel(event.target.value as CollectionFollowUp['channel'])} className={inputClass}>{['Correo electrónico', 'WhatsApp', 'Llamada', 'Otro'].map(value => <option key={value}>{value}</option>)}</select></label>
-                        <label className="text-sm font-medium">Resultado / motivo<select value={outcome} disabled={busy} onChange={event => setOutcome(event.target.value as CollectionFollowUp['outcome'])} className={inputClass}>{['Contacto realizado', 'Sin respuesta', 'Aviso de cancelación', 'Promesa de pago', 'Nota interna'].map(value => <option key={value}>{value}</option>)}</select></label>
+                        <label className="text-sm font-medium">Seguimiento<select aria-label="Seguimiento" value={outcome} disabled={busy} onChange={event => setOutcome(event.target.value as CollectionFollowUp['outcome'])} className={inputClass}>{COLLECTION_STATUSES.map(value => <option key={value}>{value}</option>)}</select></label>
                     </div>
-                    <label className="block text-sm font-medium">Detalle<textarea required maxLength={5000} rows={3} disabled={busy} value={comment} onChange={event => setComment(event.target.value)} placeholder="Ej. Se notificó por correo que la póliza está por cancelarse; pendiente de respuesta del cliente." className={inputClass} /></label>
+                    <label className="block text-sm font-medium">Detalle{outcome === 'Otras' ? ' (obligatorio)' : ' (opcional)'}<textarea required={outcome === 'Otras'} maxLength={5000} rows={3} disabled={busy} value={comment} onChange={event => setComment(event.target.value)} placeholder="Ej. Se notificó por correo que la póliza está por cancelarse; pendiente de respuesta del cliente." className={inputClass} /></label>
                     {saveError && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
-                    <button disabled={busy || !comment.trim()} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">{saving ? 'Guardando…' : 'Guardar seguimiento'}</button>
+                    <button disabled={busy || (outcome === 'Otras' && !comment.trim())} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">{saving ? 'Guardando…' : 'Guardar seguimiento'}</button>
                 </form>}
                 {!loading && !loadError && <section aria-label="Historial de seguimientos" aria-live="polite" className="space-y-3">
                     <h3 className="font-semibold">Historial ({history.length})</h3>

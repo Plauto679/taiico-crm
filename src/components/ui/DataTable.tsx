@@ -20,6 +20,7 @@ interface DataTableProps<T> {
     data: T[];
     columns: Column<T>[];
     className?: string;
+    rowClassName?: (row: T) => string;
     onRowClick?: (row: T) => void;
     onProcessedDataChange?: (rows: T[]) => void;
     onMultiFiltersChange?: (filters: Record<string, string[]>) => void;
@@ -60,7 +61,7 @@ function multiSelectLabel(value: string): string {
     return value === EMPTY_FILTER_VALUE ? EMPTY_FILTER_LABEL : value;
 }
 
-export function DataTable<T>({ data, columns, className, onRowClick, onProcessedDataChange, onMultiFiltersChange, filterMode = 'text', pageSize, contextualFilterOptions = false }: DataTableProps<T>) {
+export function DataTable<T>({ data, columns, className, rowClassName, onRowClick, onProcessedDataChange, onMultiFiltersChange, filterMode = 'text', pageSize, contextualFilterOptions = false }: DataTableProps<T>) {
     const [sortConfig, setSortConfig] = useState<SortConfig<T>>({ key: null, direction: null });
     const [filters, setFilters] = useState<Record<string, string>>({});
     const [multiFilters, setMultiFilters] = useState<Record<string, string[]>>({});
@@ -245,7 +246,8 @@ export function DataTable<T>({ data, columns, className, onRowClick, onProcessed
                                 key={rowIdx}
                                 className={clsx(
                                     "hover:bg-gray-50 transition-colors",
-                                    onRowClick && "cursor-pointer hover:bg-blue-50"
+                                    onRowClick && "cursor-pointer hover:bg-blue-50",
+                                    rowClassName?.(row)
                                 )}
                                 onClick={() => onRowClick && onRowClick(row)}
                             >
