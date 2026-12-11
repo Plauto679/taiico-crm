@@ -14,6 +14,7 @@ from services.authorization import require_module_access
 from services.agent_scope import profile_allows_insurer
 from services.metlife_collection_base import collection_base
 from services.collection_scope import collection_policy_numbers
+from services import collection_observations as observations
 
 router = APIRouter()
 Insurer = Literal['Metlife', 'SURA', 'AARCO_AXA']
@@ -64,6 +65,7 @@ def serialize(event):
         'occurred_at': event.occurred_at.replace(tzinfo=timezone.utc).isoformat(),
         'username': event.username,
         'email': event.changes_json.get('email'),
+        'imported_from': (event.changes_json.get('provenance') or {}).get('filename') if (event.changes_json.get('provenance') or {}).get('type') == 'collection_excel_import' else None,
         'whatsapp': event.changes_json.get('whatsapp'),
         **{key: event.changes_json[key] for key in ('policy_number', 'channel', 'outcome', 'comment')},
     }
@@ -88,7 +90,8 @@ def get_follow_ups(
         with SessionLocal() as db:
             entries = events_query(db).filter(AuditLog.entity_id == entity_key(insurer, branch, policy_number)).order_by(
                 AuditLog.occurred_at.desc(), AuditLog.id.desc()).all()
-            return {'entries': [serialize(event) for event in entries], 'can_operate': profile.can_operate('cobranza')}
+            return {'entries': [serialize(event) for event in entries], 'can_operate': profile.can_operate('cobranza'),
+                'observations': observations.serialize(observations.current(db, insurer, branch, policy_number))}
     summaries = {}
     keys = [entity_key(insurer, branch, policy) for policy in policies]
     with SessionLocal() as db:
@@ -102,7 +105,8 @@ def get_follow_ups(
                 summaries[policy]['count'] += 1
                 if event.changes_json['outcome'] in FOLLOW_UP_STATUSES and 'follow_up' not in summaries[policy]:
                     summaries[policy]['follow_up'] = serialize(event)
-    return {'summaries': summaries}
+        notes = observations.index(db, insurer, branch, policies)
+    return {'summaries': summaries, 'observations': notes}
 
 
 @router.post('/follow-ups', status_code=201)
@@ -144,3 +148,22 @@ def append_follow_up(payload: FollowUpInput, profile: AccessProfile, *, event_id
             raise
         db.refresh(event)
         return serialize(event)
+
+
+class ObservationInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
+    insurer: Insurer
+    branch: Branch
+    policy_number: str = Field(min_length=1, max_length=255)
+    text: str = Field(max_length=10000)
+    revision: str | None = Field(default=None, max_length=36)
+
+
+@router.patch('/observations')
+def update_observations(payload: ObservationInput, profile: AccessProfile = Depends(require_module_access('cobranza', operation=True))):
+    if payload.policy_number not in visible_policies(payload.insurer, payload.branch, profile):
+        raise HTTPException(404, 'Póliza no disponible para tu usuario')
+    with SessionLocal() as db:
+        event = observations.save_in_session(db, **payload.model_dump(), username=profile.username)
+        db.commit()
+        return observations.serialize(event)

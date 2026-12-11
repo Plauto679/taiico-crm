@@ -5,7 +5,7 @@ import { CollectionDates, CollectionFilter, lifeCollectionIndicators, collection
 import { useEffect, useState } from 'react';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { CobranzaMetlifeBase, CobranzaSura, CobranzaAarco } from '@/lib/types/cobranza';
-import { CollectionFollowUpContext, CollectionFollowUpSummary } from '@/lib/types/cobranza';
+import { CollectionFollowUpContext, CollectionFollowUpSummary, CollectionObservations } from '@/lib/types/cobranza';
 import { getCollectionFollowUpSummaries } from '@/modules/cobranza/service';
 import { CollectionHistoryModal, formatCollectionDate } from './CollectionHistoryModal';
 import { exportToExcel } from '@/lib/utils/export';
@@ -33,17 +33,18 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
     const branch = insurer === 'Metlife' ? activeTab : 'GENERAL';
     const context: CollectionFollowUpContext = { insurer, branch };
     const contextKey = `${insurer}:${branch}`;
-    const [summaryState, setSummaryState] = useState<{ key: string; data: Record<string, CollectionFollowUpSummary>; error?: string }>({ key: '', data: {} });
+    const [summaryState, setSummaryState] = useState<{ key: string; data: Record<string, CollectionFollowUpSummary>; error?: string; observations?: Record<string, CollectionObservations> }>({ key: '', data: {} });
     const [selected, setSelected] = useState<{ policy: string; client: string; key: string } | null>(null);
     const [attempt, setAttempt] = useState(0);
     const summaries = summaryState.key === contextKey ? summaryState.data : {};
+    const policyObservations = summaryState.key === contextKey ? summaryState.observations || {} : {};
     const summaryError = summaryState.key === contextKey ? summaryState.error : undefined;
     const summariesLoading = summaryState.key !== contextKey;
 
     useEffect(() => {
         let active = true;
         getCollectionFollowUpSummaries({ insurer, branch }).then(response => {
-            if (active) setSummaryState({ key: `${insurer}:${branch}`, data: response.summaries });
+            if (active) setSummaryState({ key: `${insurer}:${branch}`, data: response.summaries, observations: response.observations });
         }).catch(error => {
             if (active) setSummaryState({ key: `${insurer}:${branch}`, data: {}, error: error instanceof Error ? error.message : 'No fue posible cargar la bitácora.' });
         });
@@ -73,7 +74,9 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
     }
 
     function followUpColumns<T extends CollectionDates>(number: (row: T) => string, name: (row: T) => string): Column<T>[] {
-        return [{ header: 'Seguimiento', accessorKey: row => summaries[number(row).trim()]?.follow_up?.outcome || 'Sin seguimiento',
+        return [{ header: 'Observaciones', accessorKey: row => policyObservations[number(row).trim()]?.text || '',
+            cell: row => <button type="button" className="block w-64 whitespace-normal text-left text-sm text-slate-700 hover:text-blue-800" onClick={() => setSelected({ policy: number(row).trim(), client: name(row), key: contextKey })}><span className="line-clamp-3" title={policyObservations[number(row).trim()]?.text}>{policyObservations[number(row).trim()]?.text || 'Sin observaciones'}</span></button> },
+            { header: 'Seguimiento', accessorKey: row => summaries[number(row).trim()]?.follow_up?.outcome || 'Sin seguimiento',
             cell: row => <button type="button" className="max-w-64 whitespace-normal text-left text-blue-800 underline" onClick={() => setSelected({ policy: number(row).trim(), client: name(row), key: contextKey })}>{summaries[number(row).trim()]?.follow_up?.outcome || 'Sin seguimiento'}</button> },
             { header: 'Días al aniversario', accessorKey: row => anniversaryDays(row, today) ?? 'Sin fecha' }];
     }
@@ -106,7 +109,10 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
         }
 
         const fileName = `${prefix}_${new Date().toISOString().split('T')[0]}.xlsx`;
-        exportToExcel(data, fileName);
+        exportToExcel(data.map(row => {
+            const number = '# de Póliza' in row ? row['# de Póliza'] : 'Póliza' in row ? row['Póliza'] : row.NUM_POL;
+            return { ...row, Observaciones: policyObservations[number.trim()]?.text || '' };
+        }), fileName);
     };
 
     const baseColumns: Column<CobranzaMetlifeBase>[] = [
@@ -279,8 +285,8 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
             </div>
 
             {summaryError && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">No se pudo cargar el resumen de la bitácora. {summaryError} <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Reintentar</button></div>}
-            {selected?.key === contextKey && <CollectionHistoryModal key={`${contextKey}:${selected.policy}`} context={context} policy={selected.policy} client={selected.client} onClose={() => setSelected(null)} onSaved={(entry, count) => {
-                setSummaryState(current => ({ key: contextKey, data: { ...(current.key === contextKey ? current.data : {}), [entry.policy_number]: { latest: entry, count, follow_up: COLLECTION_STATUSES.some(status => status === entry.outcome) ? entry : current.data[entry.policy_number]?.follow_up } }, error: current.error }));
+            {selected?.key === contextKey && <CollectionHistoryModal key={`${contextKey}:${selected.policy}`} context={context} policy={selected.policy} client={selected.client} onClose={() => setSelected(null)} onObservationsSaved={value => setSummaryState(current => ({ ...current, observations: { ...current.observations, [selected.policy]: value } }))} onSaved={(entry, count) => {
+                setSummaryState(current => ({ key: contextKey, data: { ...(current.key === contextKey ? current.data : {}), [entry.policy_number]: { latest: entry, count, follow_up: COLLECTION_STATUSES.some(status => status === entry.outcome) ? entry : current.data[entry.policy_number]?.follow_up } }, observations: current.observations, error: current.error }));
             }} />}
             <div className="flex-1 min-h-0 overflow-hidden">
                 {insurer === 'Metlife' ? (

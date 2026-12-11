@@ -82,6 +82,7 @@ export interface CobranzaMetlifeBase extends CollectionDates {
 }
 
 export interface CollectionFollowUp {
+    imported_from?: string | null;
     whatsapp?: { sender: string; recipient: string; message_id: string; status: string; test_mode: boolean } | null;
     email?: { sender: string; to: string; subject: string; status: string } | null;
     id: string;
@@ -125,4 +126,11 @@ export interface CollectionWhatsAppDraft {
     sender: string;
     message: string;
     channel: WhatsAppChannelStatus;
+}
+
+export interface CollectionObservations {
+    text: string;
+    revision: string | null;
+    updated_at: string | null;
+    updated_by: string | null;
 }

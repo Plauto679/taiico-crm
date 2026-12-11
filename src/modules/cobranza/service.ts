@@ -37,13 +37,13 @@ export async function getMetlifeCollectionBase(branch: 'VIDA' | 'GMM', startDate
 }
 
 export function getCollectionFollowUpSummaries(context: import('@/lib/types/cobranza').CollectionFollowUpContext) {
-    return fetchFromApi<{ summaries: Record<string, import('@/lib/types/cobranza').CollectionFollowUpSummary> }>(
+    return fetchFromApi<{ summaries: Record<string, import('@/lib/types/cobranza').CollectionFollowUpSummary>; observations: Record<string, import('@/lib/types/cobranza').CollectionObservations> }>(
         `/cobranza/follow-ups?${new URLSearchParams({ ...context })}`,
     );
 }
 
 export function getCollectionFollowUps(context: import('@/lib/types/cobranza').CollectionFollowUpContext, policy: string) {
-    return fetchFromApi<{ entries: import('@/lib/types/cobranza').CollectionFollowUp[]; can_operate: boolean }>(
+    return fetchFromApi<{ entries: import('@/lib/types/cobranza').CollectionFollowUp[]; can_operate: boolean; observations: import('@/lib/types/cobranza').CollectionObservations }>(
         `/cobranza/follow-ups?${new URLSearchParams({ ...context, policy_number: policy })}`,
     );
 }
@@ -81,5 +81,12 @@ export function prepareCollectionWhatsApp(context: import('@/lib/types/cobranza'
 export function sendCollectionWhatsApp(id: string, to: string, consent: boolean) {
     return fetchFromApi<import('@/lib/types/cobranza').CollectionFollowUp>(`/cobranza/cancellation-whatsapp/${encodeURIComponent(id)}/send`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to, consent }),
+    });
+}
+
+export function saveCollectionObservations(context: import('@/lib/types/cobranza').CollectionFollowUpContext, policy: string, text: string, revision: string | null) {
+    return fetchFromApi<import('@/lib/types/cobranza').CollectionObservations>('/cobranza/observations', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...context, policy_number: policy, text, revision }),
     });
 }
