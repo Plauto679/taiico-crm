@@ -52,6 +52,21 @@ class PolicyRegistryTests(unittest.TestCase):
         self.assertEqual(query(branch='VIDA')['rows'][0]['policy_number'],'002/26')
         self.assertEqual(query(branch='VIDA',insurer='sura')['total'],0)
 
+    def test_scoped_admin_only_sees_assigned_insurer_even_for_shared_client(self):
+        self.create()
+        self.create(policy_number='SURA-1',product_id='sura')
+        with self.Session() as db:
+            db.add(Insurer(id='aarco',name='AARCO'));db.flush()
+            db.add(Product(id='aarco',name='AXA',branch='GMM',insurer_id='aarco'));db.commit()
+        allowed_id=self.create(policy_number='AARCO-1',product_id='aarco')
+        restricted=replace(self.profile,promotorias=('TAIICO',),aseguradoras=('AARCO',))
+        with self.Session() as db:
+            self.assertEqual([p.id for p in service.scoped(db,restricted).all()],[allowed_id])
+            self.assertEqual(service.get_policy(db,restricted,allowed_id).insurer_id,'aarco')
+            denied=db.query(Policy).filter(Policy.insurer_id=='metlife').first()
+            with self.assertRaises(HTTPException):service.get_policy(db,restricted,denied.id)
+        self.assertEqual([p['insurer_id'] for p in service.options(restricted)['products']],['aarco'])
+
     def test_unknown_or_ambiguous_rfc_creates_no_clients(self):
         with self.assertRaises(HTTPException):self.create(rfc='BBBB800101BB2')
         with self.Session() as db:

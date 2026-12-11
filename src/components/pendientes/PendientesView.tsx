@@ -77,6 +77,7 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
             ...Object.fromEntries(
                 activeData.core_headers.map((header) => [header, formatSummaryValue(header, row.summary[header])]),
             ),
+            'Link al expediente': row.folder_url || '',
             'Última actualización': row.latest_update.update
                 ? `(${formatHistoryDate(row.latest_update.date)}) ${row.latest_update.update}`
                 : '',
@@ -87,7 +88,7 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
             month: '2-digit',
             day: '2-digit',
         }).format(new Date());
-        exportToExcel(rows, `Pendientes-${activeTab}-${date}.xlsx`);
+        exportToExcel(rows, `Pendientes-${activeTab}-${date}.xlsx`, ['Link al expediente']);
     };
 
     const handleCreated = (row: PendingRow) => {
@@ -182,7 +183,7 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
                     </div>
                 ) : (
                     <div className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg bg-white shadow">
-                        <DataTable key={activeTab} data={activeData.rows} columns={columns} filterMode="multi-select" onRowClick={setSelectedRow} onProcessedDataChange={handleProcessedDataChange} className="h-full max-w-full overflow-auto border-0 shadow-none" />
+                        <DataTable key={activeTab} data={activeData.rows} columns={columns} filterMode="multi-select" contextualFilterOptions onRowClick={setSelectedRow} onProcessedDataChange={handleProcessedDataChange} className="h-full max-w-full overflow-auto border-0 shadow-none" />
                     </div>
                 )}
                 {activeTab !== 'commercial' && !activeData.load_error && <p className="flex-none text-sm text-blue-100">

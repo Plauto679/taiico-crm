@@ -30,6 +30,10 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       {
+        source: "/.well-known/:path*",
+        destination: "http://127.0.0.1:7777/.well-known/:path*",
+      },
+      {
         source: "/api/:path*",
         destination: "http://127.0.0.1:7777/:path*",
       },

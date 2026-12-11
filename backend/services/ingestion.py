@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 
@@ -30,7 +30,24 @@ from parsers.sura_cobranza import PARSER_VERSION as SURA_PARSER_VERSION
 from parsers.sura_cobranza import parse_sura_cobranza_workbook
 
 
-router = APIRouter(prefix="/ingestion", tags=["ingestion"])
+from services.auth import AccessProfile
+from services.authorization import current_access_profile
+from services.agent_scope import profile_allows_insurer, require_insurer_access
+
+
+def require_ingestion_insurer(request: Request, profile: AccessProfile = Depends(current_access_profile)):
+    path = request.url.path.removeprefix("/ingestion/")
+    if path.startswith(("metlife/", "sura/")):
+        require_insurer_access(profile, path.split("/")[0])
+    if "run_id" in request.path_params:
+        with SessionLocal() as db:
+            run = db.get(IngestionRun, request.path_params["run_id"])
+            if not run:
+                raise HTTPException(404, "Ingestion run not found")
+            require_insurer_access(profile, run.source_document.insurer_id)
+
+
+router = APIRouter(prefix="/ingestion", tags=["ingestion"], dependencies=[Depends(require_ingestion_insurer)])
 
 
 class MetlifeCobranzaRunRequest(BaseModel):
@@ -785,10 +802,14 @@ async def run_sura_cobranza_drive_file_ingestion(request: SuraCobranzaDriveFileR
 
 
 @router.get("/runs")
-async def list_ingestion_runs(limit: int = Query(25, ge=1, le=200)):
+async def list_ingestion_runs(limit: int = Query(25, ge=1, le=200), profile: AccessProfile = Depends(current_access_profile)):
     db = SessionLocal()
     try:
-        runs = db.query(IngestionRun).order_by(IngestionRun.started_at.desc()).limit(limit).all()
+        allowed = [value for (value,) in db.query(SourceDocument.insurer_id).distinct()
+                   if profile_allows_insurer(profile, value)]
+        runs = (db.query(IngestionRun).join(SourceDocument)
+                .filter(SourceDocument.insurer_id.in_(allowed))
+                .order_by(IngestionRun.started_at.desc()).limit(limit).all())
         return [serialize_ingestion_run(run) for run in runs]
     finally:
         db.close()

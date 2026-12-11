@@ -268,12 +268,14 @@ def policy_candidate_match_score(
     return 0
 
 
-def ensure_credentials(username: str | None = None, password: str | None = None) -> tuple[str, str]:
-    username = username or os.getenv(USERNAME_ENV)
-    password = password or os.getenv(PASSWORD_ENV)
+def ensure_credentials(username: str | None = None, password: str | None = None, *,
+                       username_env: str = USERNAME_ENV,
+                       password_env: str = PASSWORD_ENV) -> tuple[str, str]:
+    username = username or os.getenv(username_env)
+    password = password or os.getenv(password_env)
     if not username or not password:
         raise MetLifePortalAdapterError(
-            f"Missing MetLife credentials. Set {USERNAME_ENV} and {PASSWORD_ENV}."
+            f"Missing MetLife credentials. Set {username_env} and {password_env}."
         )
     return username, password
 

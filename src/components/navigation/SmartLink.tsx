@@ -44,16 +44,15 @@ export function SmartLink({
         onTouchStart?.(event);
       }}
       onClick={(event) => {
+        onClick?.(event);
         const target = event.currentTarget.target;
         const isModified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
-        if (!event.defaultPrevented && !isModified && target !== '_blank') {
-          const nextUrl = new URL(route, window.location.origin);
-          const currentUrl = `${window.location.pathname}${window.location.search}`;
-          if (`${nextUrl.pathname}${nextUrl.search}` !== currentUrl) {
+        if (!event.defaultPrevented && event.button === 0 && !isModified && (!target || target === '_self')) {
+          const nextUrl = new URL(event.currentTarget.href);
+          if (nextUrl.origin === window.location.origin && nextUrl.pathname !== window.location.pathname) {
             window.dispatchEvent(new CustomEvent('taiico:navigation-start'));
           }
         }
-        onClick?.(event);
       }}
       {...props}
     />

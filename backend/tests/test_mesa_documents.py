@@ -72,3 +72,38 @@ def test_daily_check_never_activates_a_changed_official_pdf(verified, monkeypatc
     assert result['status'] == 'changed'
     assert forms.form_status()['can_generate'] is False
     assert forms.TEMPLATE.read_bytes() == original
+
+
+def test_company_rfc_and_issuer_contacts_remain_reviewable_not_client_contacts():
+    stream = io.BytesIO(); c = Canvas(stream)
+    c.drawString(40, 700, 'RFC ABC110216R54 Correo denuncias@sat.gob.mx')
+    c.save()
+    result = forms.extract_candidates(stream.getvalue())
+    company = next(x for x in result['candidates'] if x['field'] == 'rfc')
+    issuer = next(x for x in result['candidates'] if x['field'] == 'email')
+    assert company['value'] == 'ABC110216R54'
+    assert not company['can_apply_to_case'] and company['role'] == 'unassigned'
+    assert issuer['role'] == 'issuer' and not issuer['can_apply_to_case']
+    assert issuer['review_status'] == 'unreviewed'
+    assert len(issuer['document_sha256']) == 64
+
+
+def test_large_pdf_batches_preserve_original_pages_and_report_failed_batch(monkeypatch):
+    from pypdf import PdfWriter
+    writer = PdfWriter()
+    for _ in range(38): writer.add_blank_page(width=300, height=400)
+    stream = io.BytesIO(); writer.write(stream)
+    calls = []
+    def ocr(content):
+        count = len(PdfReader(io.BytesIO(content)).pages)
+        calls.append(count)
+        if len(calls) == 2:
+            raise HTTPException(504, 'timeout')
+        return [{'page': i+1, 'text': 'RFC ABC110216R54', 'method': 'ocr'} for i in range(count)]
+    monkeypatch.setattr(forms.mesa_ocr, 'read_pages', ocr)
+    result = forms.extract_candidates(stream.getvalue())
+    assert calls == [5, 5, 5, 5, 5, 5, 5, 3]
+    assert [p['page'] for p in result['pages']] == list(range(1,39))
+    assert [p['page'] for p in result['page_errors']] == list(range(6,11))
+    assert result['partial']
+    assert next(c for c in result['candidates'] if c['page'] == 38)['value'] == 'ABC110216R54'

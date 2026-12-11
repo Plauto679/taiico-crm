@@ -3,8 +3,10 @@ import time
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Depends, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from services import polizas, cobranza, renovaciones, cumpleanos, cumpleanos_agentes, agentes, cartera, auth, clientes, ingestion, drive_sources, renewal_ingestion, renewal_agent_api, client_email_directory, whatsapp, pendientes, mail_configuration, automatic_mails, recluta, password_management, base_loads, accesos, cotizaciones, audit_logs, rrhh, campanas, finanzas, gestion_comercial, time_machine, prospectadores, cobranza_prospectadores, home_widgets
-from services import agent_statements
+from services import dashboards, polizas, cobranza, renovaciones, cumpleanos, cumpleanos_agentes, agentes, cartera, auth, clientes, ingestion, drive_sources, renewal_ingestion, renewal_agent_api, client_email_directory, whatsapp, pendientes, mail_configuration, automatic_mails, recluta, password_management, base_loads, accesos, cotizaciones, audit_logs, rrhh, campanas, finanzas, gestion_comercial, time_machine, prospectadores, cobranza_prospectadores, home_widgets
+from services.agent_scope import profile_allows_insurer
+from services import agent_statements, renewal_mail_drafts
+from services import sura_emision
 from services.mesa_access import mesa_available
 from services.login_security import login_rate_limiter, secure_cookie_for
 from services.authorization import current_access_profile, require_module_access
@@ -40,7 +42,8 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Accept", "Authorization", "Content-Type", "X-Requested-With"],
+    allow_headers=["Accept", "Authorization", "Content-Type", "X-Requested-With", "MCP-Protocol-Version"],
+    expose_headers=["WWW-Authenticate"],
 )
 
 install_sqlalchemy_timing(engine)
@@ -193,6 +196,8 @@ async def session(profile=Depends(current_access_profile)):
         "role": profile.role,
         "promotorias": profile.promotorias,
         "rfc": profile.rfc,
+        "aseguradoras": profile.aseguradoras,
+        "allowed_insurers": [value for value in ("Metlife", "SURA", "AARCO_AXA", "Promotoria SURA") if profile_allows_insurer(profile, value)],
         "module_permissions": profile.module_permissions,
         "mesa_access": mesa_available(profile),
         "central_admin": profile.is_central_admin,
@@ -243,6 +248,7 @@ app.include_router(cumpleanos.router, dependencies=[Depends(require_module_acces
 app.include_router(cumpleanos_agentes.router, dependencies=[Depends(require_module_access("cumpleanos_agentes"))])
 app.include_router(agentes.router, dependencies=[Depends(require_module_access("agentes"))])
 app.include_router(cartera.router, dependencies=[Depends(require_module_access("cartera"))])
+app.include_router(sura_emision.router)
 app.include_router(agent_statements.router, dependencies=[Depends(require_module_access("estados_agentes"))])
 app.include_router(prospectadores.router, dependencies=[Depends(require_module_access("prospectadores"))])
 app.include_router(cobranza_prospectadores.router, dependencies=[Depends(require_module_access("cobranza_prospectadores"))])
@@ -294,3 +300,30 @@ social_results.init_schema()
 app.include_router(social_media.router)
 
 app.include_router(polizas.router)
+
+app.include_router(dashboards.router)
+
+app.include_router(renewal_mail_drafts.router)
+
+# Evidence-backed reimbursement comparison, scoped by pending permissions.
+from services import pending_payments
+app.include_router(pending_payments.router)
+
+from services import renewal_expediente
+app.include_router(renewal_expediente.router)
+
+# External MCP has its own token authorization; CRM cookies do not authorize tools.
+from services.external_mcp import router as external_mcp_router, metadata_router as external_mcp_metadata
+app.include_router(external_mcp_router)
+app.include_router(external_mcp_metadata)
+
+@app.middleware("http")
+async def external_mcp_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith(("/external/", "/.well-known/oauth-")):
+        from services.external_mcp.oauth import headers
+        headers(response)
+        if request.url.path == '/external/mcp' and response.status_code >= 400:
+            import logging
+            logging.getLogger('taiico.mcp').warning('MCP HTTP rejected: status=%s', response.status_code)
+    return response

@@ -1,3 +1,2 @@
-export default function LoadingRenewals() {
-    return <div role="status" className="p-8 text-white">Cargando renovaciones…</div>;
-}
+import { PlautoLoading } from '@/components/ui/PlautoLoading';
+export default function Loading() { return <PlautoLoading label="Cargando renovaciones…" />; }

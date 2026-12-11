@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from datetime import date
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 from services import renovaciones
 
@@ -69,16 +69,13 @@ class UpcomingRenewalsTests(unittest.TestCase):
 
         with (
             patch.object(renovaciones, "SessionLocal", return_value=db),
-            patch.object(
-                renovaciones,
-                "run_in_threadpool",
-                new=AsyncMock(side_effect=[
-                    {("GMM-1", "2026-10-02"): {"AGENTE": "00008589", "NOMBRE": "Agente", "PAGADO_HASTA_BASE": "2026-08-30"}},
-                    {("GMM-1", "2026-10-02"): {"paid_until": "2026-09-30", "checked_at": "2026-09-14T12:00:00+00:00"}},
-                    {("VIDA-1", "2026-10-01"): {"AGENTE": "00008589", "NOMBRE": "Agente"}},
-                    {"8589": "TAIICO"},
-                ]),
-            ),
+            patch.object(renovaciones, "metlife_gmm_agents", return_value={
+                ("GMM-1", "2026-10-02"): {"AGENTE": "00008589", "NOMBRE": "Agente", "PAGADO_HASTA_BASE": "2026-08-30"}}),
+            patch.object(renovaciones, "portal_collection_index", return_value={
+                ("GMM-1", "2026-10-02"): {"paid_until": "2026-09-30", "checked_at": "2026-09-14T12:00:00+00:00"}}),
+            patch.object(renovaciones, "metlife_vida_agents", return_value={
+                ("VIDA-1", "2026-10-01"): {"AGENTE": "00008589", "NOMBRE": "Agente"}}),
+            patch.object(renovaciones, "promotoria_by_agent_key", return_value={"8589": "TAIICO"}),
         ):
             result = asyncio.run(
                 renovaciones.get_upcoming_renewals(

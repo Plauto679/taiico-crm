@@ -5,17 +5,26 @@ from pathlib import Path
 import re
 import unicodedata
 
-from sqlalchemy import false
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy import and_, false, func, or_
+from sqlalchemy.orm import joinedload, object_session, selectinload
 
 from config import METLIFE_PATHS
-from database import Client, ClientPromotoria, Policy
+from database import Client, ClientPromotoria, Policy, SuraPolicyClient
 from parsers.metlife_gmm_renovaciones import parse_metlife_gmm_renewal_workbook
 from parsers.metlife_vida_renovaciones import parse_metlife_vida_renewal_workbook
 from services.auth import AccessProfile, PROMOTORIAS
 from services.authorization import normalize_promotoria
 from services.metlife_agent_directory import normalize_agent_match_key
-from services.agent_scope import profile_policy_numbers
+from services.agent_scope import profile_policy_numbers, profile_allows_insurer, resolve_agent_scope
+
+
+def _sura_client_ids(db, profile):
+    if not profile_allows_insurer(profile, 'SURA'):
+        return []
+    scope = resolve_agent_scope(profile)
+    links = db.query(SuraPolicyClient).filter(SuraPolicyClient.issue.is_(None), SuraPolicyClient.client_id.isnot(None)).all()
+    return [link.client_id for link in links if scope is None or
+            (link.agent_codes and all(scope.allows_key(k) for k in link.agent_codes))]
 
 
 def normalize_identity(value: object) -> str:
@@ -37,39 +46,53 @@ def valid_promotoria(value: object) -> bool:
 
 def scope_client_query(query, profile: AccessProfile):
     query = query.options(selectinload(Client.promotorias))
-    if profile.is_central_admin:
+    # An explicit insurer assignment also constrains central administrators.
+    if profile.is_central_admin and not profile.aseguradoras:
         return query
+    sura_ids = _sura_client_ids(query.session, profile)
     if profile.is_agent:
-        policy_numbers = profile_policy_numbers(profile)
-        if not policy_numbers:
-            return query.filter(false())
-        return (
-            query.join(Policy, Policy.client_id == Client.id)
-            .filter(Policy.policy_number.in_(tuple(policy_numbers)))
-            .distinct()
-        )
-    allowed = tuple(normalize_promotoria(value) for value in profile.promotorias if normalize_promotoria(value))
-    if not allowed:
+        policy_numbers = (profile_policy_numbers(profile) or ()) if profile_allows_insurer(profile, 'METLIFE') else ()
+        return query.filter(or_(
+            Client.id.in_(sura_ids),
+            Client.id.in_(query.session.query(Policy.client_id).filter(
+                func.lower(Policy.insurer_id) == 'metlife',
+                Policy.policy_number.in_(tuple(policy_numbers)),
+            )),
+        )).distinct()
+    if not profile.is_admin:
         return query.filter(false())
-    return (
-        query.join(ClientPromotoria, ClientPromotoria.client_id == Client.id)
-        .filter(ClientPromotoria.promotoria.in_(allowed))
-        .distinct()
+
+    insurers = [insurer for (insurer,) in query.session.query(Policy.insurer_id).distinct()
+                if profile_allows_insurer(profile, insurer)]
+    allowed_policy = Client.id.in_(query.session.query(Policy.client_id).filter(Policy.insurer_id.in_(insurers)))
+    allowed_promotorias = tuple(normalize_promotoria(value) for value in profile.promotorias
+                               if valid_promotoria(value))
+    promotoria_match = Client.promotorias.any(ClientPromotoria.promotoria.in_(allowed_promotorias))
+    # Clients without any policy retain their existing promotoria scope. A
+    # promotoria must never bypass a known, unassigned insurer relationship.
+    unclassified = and_(
+        ~Client.id.in_(query.session.query(Policy.client_id)),
+        ~Client.id.in_(query.session.query(SuraPolicyClient.client_id).filter(SuraPolicyClient.client_id.isnot(None))),
     )
+    if profile.aseguradoras:
+        return query.filter(or_(
+            allowed_policy, Client.id.in_(sura_ids), and_(unclassified, promotoria_match),
+        )).distinct()
+    # Legacy MetLife administrators have a promotoria assignment, rather than
+    # an explicit insurer list. Preserve that narrower portfolio boundary.
+    return query.filter(and_(promotoria_match, or_(allowed_policy, unclassified))).distinct()
 
 
 def client_is_visible(client: Client, profile: AccessProfile) -> bool:
-    if profile.is_central_admin:
-        return True
-    if profile.is_agent:
-        policy_numbers = profile_policy_numbers(profile) or frozenset()
-        return any(policy.policy_number in policy_numbers for policy in client.policies)
-    allowed = {normalize_promotoria(value) for value in profile.promotorias}
-    return bool(allowed.intersection({normalize_promotoria(row.promotoria) for row in client.promotorias}))
+    # Use the same rule for individual checks and list/search/update queries.
+    db = object_session(client)
+    if db is None:
+        return False
+    return scope_client_query(db.query(Client), profile).filter(Client.id == client.id).first() is not None
 
 
 def assign_profile_promotorias(client: Client, profile: AccessProfile) -> None:
-    if profile.is_central_admin:
+    if profile.is_central_admin and not profile.aseguradoras:
         return
     existing = {normalize_promotoria(row.promotoria) for row in client.promotorias}
     for value in profile.promotorias:

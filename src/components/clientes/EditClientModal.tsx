@@ -8,7 +8,7 @@ interface EditClientModalProps {
     isOpen: boolean;
     onClose: () => void;
     client: Cliente | null;
-    onSave: (originalNombre: string, updatedClient: Cliente) => Promise<void>;
+    onSave: (originalNombre: string, updatedClient: Cliente, generateExpediente?: boolean) => Promise<void>;
     onDelete: (nombre: string) => Promise<void>;
 }
 
@@ -20,6 +20,7 @@ export function EditClientModal({ isOpen, onClose, client, onSave, onDelete }: E
     const [expedienteUrl, setExpedienteUrl] = useState('');
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [generateExpediente, setGenerateExpediente] = useState(false);
 
     useEffect(() => {
         if (client) {
@@ -28,6 +29,7 @@ export function EditClientModal({ isOpen, onClose, client, onSave, onDelete }: E
             setCorreo(client.correo || '');
             setTelefono(client.telefono || '');
             setExpedienteUrl(client.expediente_url || '');
+            setGenerateExpediente(false);
         }
     }, [client]);
 
@@ -45,7 +47,7 @@ export function EditClientModal({ isOpen, onClose, client, onSave, onDelete }: E
                 correo: correo.trim() || undefined,
                 telefono: telefono.trim() || undefined,
                 expediente_url: expedienteUrl.trim() || null,
-            });
+            }, generateExpediente);
             onClose();
         } catch (error) {
             console.error('Error updating client:', error);
@@ -118,9 +120,14 @@ export function EditClientModal({ isOpen, onClose, client, onSave, onDelete }: E
                             type="text"
                             id="edit-rfc"
                             value={rfc}
-                            onChange={(e) => setRfc(e.target.value.toUpperCase())}
+                            onChange={(e) => { setRfc(e.target.value.toUpperCase()); setGenerateExpediente(false); setExpedienteUrl(''); }}
                             className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm text-gray-900"
                         />
+                        <p className="mt-1 text-xs text-slate-500">El cliente puede guardarse sin RFC. Para generar su expediente único, completa el RFC.</p>
+                        {!!rfc.trim() && <label className="mt-3 flex items-start gap-2 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">
+                            <input type="checkbox" checked={generateExpediente} disabled={isSaving} onChange={e => setGenerateExpediente(e.target.checked)} className="mt-1" />
+                            <span>Generar o vincular expediente al guardar.<span className="mt-1 block text-xs">Si ya existe una carpeta con este RFC, se reutiliza. La liga se completa automáticamente.</span></span>
+                        </label>}
                     </div>
 
                     <div>

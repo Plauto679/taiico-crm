@@ -12,6 +12,29 @@ log = logging.getLogger(__name__)
 class UnsafeRenewalDocuments(ValueError):
     pass
 
+METLIFE_PAYMENT_GUIDE = Path(__file__).resolve().parents[1] / "assets" / "renewals" / "Guia_Taiico_Pago_MetLife.pdf"
+
+
+def metlife_gmm_email_attachments(attachments):
+    """Prepare customer documents plus the approved payment guide for GMM mail."""
+    # Validate the policy documents first: the guide must not mask an unsafe
+    # archive or a bundle containing only agent commission documents.
+    documents = customer_renewal_attachments(attachments)
+    try:
+        content = METLIFE_PAYMENT_GUIDE.read_bytes()
+    except OSError as exc:
+        raise UnsafeRenewalDocuments("No se pudo cargar el manual de pago MetLife; no se enviará el correo.") from exc
+    if not content.startswith(b"%PDF-"):
+        raise UnsafeRenewalDocuments("El manual de pago MetLife no es un PDF válido; no se enviará el correo.")
+    documents = [item for item in documents
+                 if item['name'].casefold() != METLIFE_PAYMENT_GUIDE.name.casefold()
+                 and item['content'] != content]
+    return customer_renewal_attachments(documents + [{
+        "name": METLIFE_PAYMENT_GUIDE.name,
+        "content": content,
+        "mime_type": "application/pdf",
+    }])
+
 def is_agent_document(name):
     stem=Path(name.replace('\\','/')).stem.upper()
     stem=''.join(c for c in unicodedata.normalize('NFD',stem) if not unicodedata.combining(c))

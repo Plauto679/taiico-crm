@@ -35,3 +35,51 @@ export async function getMetlifeCollectionBase(branch: 'VIDA' | 'GMM', startDate
     if (endDate) params.set('end_date', endDate);
     return fetchFromApi<import('@/lib/types/cobranza').CobranzaMetlifeBase[]>(`/cobranza/metlife/base?${params}`);
 }
+
+export function getCollectionFollowUpSummaries(context: import('@/lib/types/cobranza').CollectionFollowUpContext) {
+    return fetchFromApi<{ summaries: Record<string, import('@/lib/types/cobranza').CollectionFollowUpSummary> }>(
+        `/cobranza/follow-ups?${new URLSearchParams({ ...context })}`,
+    );
+}
+
+export function getCollectionFollowUps(context: import('@/lib/types/cobranza').CollectionFollowUpContext, policy: string) {
+    return fetchFromApi<{ entries: import('@/lib/types/cobranza').CollectionFollowUp[]; can_operate: boolean }>(
+        `/cobranza/follow-ups?${new URLSearchParams({ ...context, policy_number: policy })}`,
+    );
+}
+
+export function createCollectionFollowUp(
+    context: import('@/lib/types/cobranza').CollectionFollowUpContext,
+    entry: Pick<import('@/lib/types/cobranza').CollectionFollowUp, 'policy_number' | 'channel' | 'outcome' | 'comment'>,
+) {
+    return fetchFromApi<import('@/lib/types/cobranza').CollectionFollowUp>('/cobranza/follow-ups', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...context, ...entry }),
+    });
+}
+
+export function prepareCollectionMail(context: import('@/lib/types/cobranza').CollectionFollowUpContext, policy: string) {
+    return fetchFromApi<import('@/lib/types/cobranza').CollectionMailDraft>('/cobranza/cancellation-mail', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...context, policy_number: policy }),
+    });
+}
+
+export function sendCollectionMail(id: string, payload: { to: string; subject: string; body: string }) {
+    return fetchFromApi<import('@/lib/types/cobranza').CollectionFollowUp>(`/cobranza/cancellation-mail/${encodeURIComponent(id)}/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+}
+
+export function getCollectionWhatsAppStatus() {
+    return fetchFromApi<import('@/lib/types/cobranza').WhatsAppChannelStatus>('/cobranza/whatsapp/status');
+}
+export function prepareCollectionWhatsApp(context: import('@/lib/types/cobranza').CollectionFollowUpContext, policy: string) {
+    return fetchFromApi<import('@/lib/types/cobranza').CollectionWhatsAppDraft>('/cobranza/cancellation-whatsapp', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...context, policy_number: policy }),
+    });
+}
+export function sendCollectionWhatsApp(id: string, to: string, consent: boolean) {
+    return fetchFromApi<import('@/lib/types/cobranza').CollectionFollowUp>(`/cobranza/cancellation-whatsapp/${encodeURIComponent(id)}/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to, consent }),
+    });
+}

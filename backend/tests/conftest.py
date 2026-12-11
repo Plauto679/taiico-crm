@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from database import AgentCommunicationPreference, Campaign, CampaignDelivery
+from database import AgentAction, AgentCommunicationPreference, Campaign, CampaignDelivery
 from services import agent_communications
 
 
@@ -19,7 +19,7 @@ def isolated_mail_state(tmp_path, monkeypatch):
     # test starts without the operator's real schedule or recipient overrides.
     monkeypatch.setenv("AUTOMATIC_MAILS_CONFIG_FILE", str(tmp_path / "mail-config.json"))
     engine = create_engine(f"sqlite:///{tmp_path / 'communication-preferences.db'}")
-    for model in (AgentCommunicationPreference, Campaign, CampaignDelivery):
+    for model in (AgentAction, AgentCommunicationPreference, Campaign, CampaignDelivery):
         model.__table__.create(engine)
     monkeypatch.setattr(agent_communications, "SessionLocal", sessionmaker(bind=engine))
     yield

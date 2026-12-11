@@ -96,8 +96,11 @@ AUTOMATION_PROTECTED_RENEWAL_STATUSES = {
     "enviado a cliente",
     "enviado automaticamente",
     "enviado al agente",
+    "enviado al prospectador",
     "enviado",
     "revision manual necesaria",
+    "cancelada",
+    "cliente no tomara renovacion",
 }
 RETRYABLE_RETRIEVAL_TASK_STATUSES = (
     "approved",
@@ -1134,7 +1137,8 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
     delivery_steps: list[dict] = []
     try:
         step_started = datetime.utcnow()
-        attachments = attachment_payloads(result.extracted_folder_path)
+        from services.renewal_documents import metlife_gmm_email_attachments
+        attachments = metlife_gmm_email_attachments(attachment_payloads(result.extracted_folder_path))
         delivery_steps.append(
             step(
                 "prepare_email_attachments",

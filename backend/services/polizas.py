@@ -37,15 +37,17 @@ def policy_key(value):
 
 def scoped(db, profile):
     query = db.query(Policy)
+    insurers = [p[0] for p in db.query(Policy.insurer_id).distinct() if profile_allows_insurer(profile, p[0])]
+    query = query.filter(Policy.insurer_id.in_(insurers))
     if profile.is_central_admin:
         return query
     if profile.is_agent:
         numbers = profile_policy_numbers(profile) or ()
         query = query.filter(Policy.policy_number.in_(numbers)) if numbers else query.filter(false())
-        insurers = [p[0] for p in db.query(Policy.insurer_id).distinct() if profile_allows_insurer(profile, p[0])]
-        return query.filter(Policy.insurer_id.in_(insurers))
+        return query
     clients = scope_client_query(db.query(Client), profile).with_entities(Client.id)
-    return query.filter(Policy.client_id.in_(clients))
+    # AARCO/AXA uses an insurer source, not the MetLife promotoria directory.
+    return query.filter(or_(Policy.insurer_id.in_(("aarco", "axa")), Policy.client_id.in_(clients)))
 
 
 def get_policy(db, profile, policy_id):
@@ -218,7 +220,12 @@ def options(profile:AccessProfile=Depends(read_access)):
 @router.get('/client')
 def client_by_rfc(rfc:str,profile:AccessProfile=Depends(read_access)):
     with SessionLocal() as db:
-        c=resolve_client(db,profile,normalize_rfc(rfc))
+        normalized=normalize_rfc(rfc)
+        visible_client_ids=scoped(db,profile).with_entities(Policy.client_id)
+        query=scope_client_query(db.query(Client),profile) if profile.is_central_admin else db.query(Client).filter(Client.id.in_(visible_client_ids))
+        matches=[c for c in query if normalize_rfc(c.rfc)==normalized]
+        if len(matches)!=1: raise HTTPException(404,'Cliente no encontrado o fuera de tu alcance')
+        c=matches[0]
         return {'id':c.id,'name':c.full_name,'rfc':c.rfc,'folder':c.drive_folder_url}
 
 

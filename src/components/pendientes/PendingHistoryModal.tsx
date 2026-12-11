@@ -5,10 +5,11 @@ import { Check, CheckCircle2, ChevronDown, ExternalLink, File, FolderOpen, Loade
 
 import { PendingAccess, PendingDocument, PendingDocumentsResponse, PendingRow } from '@/lib/types/pendientes';
 import { createPendingFolder, createPendingFollowUp, deletePendingRecord, getPendingDocuments, updatePendingRecord, uploadPendingDocument } from '@/modules/pendientes/service';
+import { PendingPaymentsTab } from './PendingPaymentsTab';
 import { agentsForPromotoria, PendingAgentSelect } from './PendingAgentSelect';
 
 type PendingSourceKey = 'emision-servicios' | 'siniestros';
-type DetailTab = 'detalle' | 'expediente';
+type DetailTab = 'detalle' | 'expediente' | 'pagos';
 
 const EMISION_STATUS_OPTIONS = [
     { value: 'En cotización', description: 'La solicitud se está cotizando y todavía no existe una propuesta final.' },
@@ -185,8 +186,8 @@ export function PendingHistoryModal({ row, source, onUpdated, onDeleted, onClose
                     {successMessage}
                 </div>
             )}
-            <div className="max-h-[92vh] w-full max-w-4xl overflow-hidden rounded-xl bg-white shadow-xl" onMouseDown={(event) => event.stopPropagation()}>
-                <div className="flex items-start justify-between border-b px-6 py-4">
+            <div className="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-xl" onMouseDown={(event) => event.stopPropagation()}>
+                <div className="flex shrink-0 items-start justify-between border-b px-6 py-4">
                     <div>
                         <h2 className="text-xl font-semibold text-gray-900">Detalle del pendiente</h2>
                         <p className="mt-1 text-sm text-gray-500">Fila {row.source_row} · RFC {row.summary.RFC || 'no registrado'}</p>
@@ -194,10 +195,11 @@ export function PendingHistoryModal({ row, source, onUpdated, onDeleted, onClose
                     <button type="button" onClick={onClose} className="rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600" aria-label="Cerrar detalle"><X className="h-6 w-6" /></button>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 border-b px-6">
-                    <div className="flex">
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-6">
+                    <div className="flex flex-wrap">
                         <TabButton active={tab === 'detalle'} onClick={() => setTab('detalle')}>Detalle e historial</TabButton>
                         <TabButton active={tab === 'expediente'} onClick={openExpediente}>Integración del expediente</TabButton>
+                        {source === 'siniestros' && row.summary['Tipo de Trámite']?.trim().toLowerCase() === 'reembolso' && <TabButton active={tab === 'pagos'} onClick={() => setTab('pagos')}>Relación de pagos</TabButton>}
                     </div>
                     {canOperate && (
                         <div className="flex items-center gap-2">
@@ -217,7 +219,7 @@ export function PendingHistoryModal({ row, source, onUpdated, onDeleted, onClose
                     )}
                 </div>
 
-                <div className="max-h-[calc(92vh-142px)] overflow-y-auto p-6">
+                <div className="min-h-0 overflow-y-auto p-6">
                     {showFollowUp && (
                         <div className="mb-5 rounded-xl border border-blue-200 bg-blue-50 p-4">
                             <label className="text-sm font-semibold text-blue-950" htmlFor="pending-follow-up">Comentario de seguimiento</label>
@@ -232,7 +234,7 @@ export function PendingHistoryModal({ row, source, onUpdated, onDeleted, onClose
                     )}
                     {error && <div className="mb-5 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>}
                     {folderNotice && <div className="mb-5 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{folderNotice}</div>}
-                    {tab === 'detalle' ? (
+                    {tab === 'pagos' ? <PendingPaymentsTab key={row.id} row={row} canOperate={canOperate} onDocuments={openExpediente} /> : tab === 'detalle' ? (
                         <DetailTabContent
                             row={row}
                             source={source}

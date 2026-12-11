@@ -77,3 +77,48 @@ export interface CobranzaMetlifeBase {
     'Agente': string | null;
     'Promotoría': string;
 }
+
+export interface CollectionFollowUp {
+    whatsapp?: { sender: string; recipient: string; message_id: string; status: string; test_mode: boolean } | null;
+    email?: { sender: string; to: string; subject: string; status: string } | null;
+    id: string;
+    occurred_at: string;
+    username: string;
+    policy_number: string;
+    channel: 'Correo electrónico' | 'WhatsApp' | 'Llamada' | 'Otro';
+    outcome: 'Contacto realizado' | 'Sin respuesta' | 'Aviso de cancelación' | 'Promesa de pago' | 'Nota interna';
+    comment: string;
+}
+
+export interface CollectionFollowUpSummary {
+    count: number;
+    latest: CollectionFollowUp;
+}
+
+export interface CollectionFollowUpContext {
+    insurer: string;
+    branch: 'VIDA' | 'GMM' | 'GENERAL';
+}
+
+export interface CollectionMailDraft extends CollectionFollowUpContext {
+    id: string;
+    policy_number: string;
+    sender: string;
+    to: string;
+    subject: string;
+    body: string;
+}
+
+export interface WhatsAppChannelStatus {
+    ready: boolean;
+    test_mode: boolean;
+    sender: string;
+    pending: string[];
+}
+export interface CollectionWhatsAppDraft {
+    id: string;
+    recipient: string;
+    sender: string;
+    message: string;
+    channel: WhatsAppChannelStatus;
+}

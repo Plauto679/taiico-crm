@@ -32,7 +32,7 @@ def base():
 
 
 def admin():
-    return SimpleNamespace(is_agent=False, is_central_admin=True)
+    return SimpleNamespace(is_agent=False, aseguradoras=("METLIFE",), is_central_admin=True)
 
 
 @pytest.mark.parametrize('branch', ['VIDA', 'GMM'])
@@ -62,7 +62,7 @@ def test_new_upload_invalidates_cache(base):
 
 
 def test_promotoria_scope(base):
-    profile = SimpleNamespace(is_agent=False, is_central_admin=False, promotorias=('OTHER',))
+    profile = SimpleNamespace(is_agent=False, aseguradoras=("METLIFE",), is_central_admin=False, promotorias=('OTHER',))
     assert service.collection_base('VIDA', None, None, profile) == []
     profile.promotorias = ('TAIICO',)
     assert len(service.collection_base('VIDA', None, None, profile)) == 2
@@ -89,3 +89,9 @@ def test_missing_base(base):
     with pytest.raises(HTTPException) as error:
         service.collection_base('VIDA', None, None, admin())
     assert error.value.status_code == 404
+
+
+def test_scoped_base_can_skip_portal_evidence_for_follow_up_access(base):
+    with patch.object(service, 'portal_collection_index', side_effect=AssertionError('Portal evidence is not needed for access checks')):
+        rows = service.collection_base('GMM', None, None, admin(), include_portal=False)
+    assert {row['# de Póliza'] for row in rows} == {'000123', '000456'}

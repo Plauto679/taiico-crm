@@ -82,3 +82,25 @@ class SocialTests(unittest.TestCase):
   from services.auth import _default_module_permissions, PROMOTORIAS, MODULES
   self.assertIn('redes_sociales',MODULES)
   self.assertEqual(_default_module_permissions('admin',PROMOTORIAS)['redes_sociales'],'ninguno')
+
+ def test_imported_video_preview_range_and_access(self):
+  import tempfile
+  from pathlib import Path
+  with tempfile.TemporaryDirectory() as folder,patch.object(sm,'ASSETS',Path(folder)):
+   aid='video-fixture'
+   with self.factory() as db:
+    db.add(sm.SocialAsset(id=aid,filename='preview.mp4',created_at=sm.now()));db.commit()
+   (Path(folder)/f'{aid}.mp4').write_bytes(b'0123456789abcdef')
+   (Path(folder)/f'{aid}.png').write_bytes(b'poster')
+   p=self.make();p['asset_id']=aid
+   r=self.client.put('/redes-sociales/posts/'+p['id'],json=p)
+   self.assertEqual(r.status_code,200);self.assertEqual(r.json()['asset_type'],'video')
+   self.assertEqual(self.client.get('/redes-sociales').json()['posts'][0]['asset_type'],'video')
+   url='/redes-sociales/assets/'+aid
+   r=self.client.get(url,headers={'Range':'bytes=0-7'})
+   self.assertEqual(r.status_code,206);self.assertEqual(r.content,b'01234567')
+   self.assertEqual(r.headers['content-type'],'video/mp4')
+   self.assertIn('private',r.headers['cache-control'])
+   self.assertEqual(self.client.get(url+'?poster=true').headers['content-type'],'image/png')
+   self.app.dependency_overrides.clear()
+   self.assertEqual(self.client.get(url).status_code,401)

@@ -13,16 +13,35 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable
 
-from fastapi import APIRouter, BackgroundTasks, File, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from openpyxl import load_workbook
 from starlette.concurrency import run_in_threadpool
 
 from config import GOOGLE_DRIVE_SOURCE_FOLDERS, METLIFE_PATHS, AARCO_PATHS
 from drive.client import download_drive_file_bytes
+from services.auth import AccessProfile
+from services.authorization import current_access_profile
+from services.agent_scope import profile_allows_insurer, require_insurer_access
 
 
-router = APIRouter(prefix="/base-loads", tags=["base-loads"])
+def require_base_insurer(request: Request, profile: AccessProfile = Depends(current_access_profile)):
+    source = request.url.path.removeprefix("/base-loads/").split("/")[0]
+    if source != "latest":
+        require_insurer_access(profile, "AARCO" if source == "aarco" else "METLIFE")
+    token = request.path_params.get("token", "")
+    if re.fullmatch(r"[a-f0-9]{32}", token):
+        manifest_path = staging_root() / token / "manifest.json"
+        if manifest_path.exists():
+            manifest = json.loads(manifest_path.read_text())
+            source_key = manifest.get("source_key", "")
+            insurer = {"renovaciones.aarco_axa": "AARCO", "renovaciones.metlife_gmm": "METLIFE",
+                       "renovaciones.metlife_vida": "METLIFE"}.get(source_key, "")
+            require_insurer_access(profile, insurer)
+
+
+
+router = APIRouter(prefix="/base-loads", tags=["base-loads"], dependencies=[Depends(require_base_insurer)])
 logger = logging.getLogger(__name__)
 
 BUSINESS_COLUMN_COUNT = 24  # A:X
@@ -103,7 +122,7 @@ def staging_root() -> Path:
 
 
 @router.get("/latest")
-def latest_base_loads():
+def latest_base_loads(profile: AccessProfile = Depends(current_access_profile)):
     """Return only successful application receipts, never pending previews."""
     latest = {"gmm": None, "vida": None, "aarco": None}
     timestamps = {}
@@ -112,6 +131,8 @@ def latest_base_loads():
             receipt = json.loads(receipt_path.read_text())
             manifest = json.loads((receipt_path.parent / "manifest.json").read_text())
             product = {"renovaciones.metlife_gmm": "gmm", "renovaciones.metlife_vida": "vida", "renovaciones.aarco_axa": "aarco"}.get(manifest.get("source_key"))
+            if isinstance(profile, AccessProfile) and not profile_allows_insurer(profile, "AARCO" if product == "aarco" else "METLIFE"):
+                continue
             if not product or receipt.get("applied") is not True or not receipt.get("filename"):
                 continue
             applied_at = receipt.get("applied_at") or datetime.fromtimestamp(receipt_path.stat().st_mtime, timezone.utc).isoformat()

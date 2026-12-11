@@ -51,6 +51,8 @@ class AutomaticMailConfigurationTests(unittest.TestCase):
                 "agent_license_expiration",
                 "renewal_agent",
                 "renewal_portfolio_weekly",
+                "renewal_aarco_weekly",
+                "renewal_sura_weekly",
             },
         )
         self.assertNotIn(

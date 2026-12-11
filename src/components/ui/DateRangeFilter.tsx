@@ -10,6 +10,7 @@ interface DateRangeFilterProps {
     startLabel?: string;
     endLabel?: string;
     initializeUrl?: boolean;
+    compact?: boolean;
     onApply?: (startDate: string, endDate: string) => Promise<void> | void;
 }
 
@@ -19,6 +20,7 @@ export function DateRangeFilter({
     startLabel = 'Fecha Inicio',
     endLabel = 'Fecha Fin',
     initializeUrl = true,
+    compact = false,
     onApply,
 }: DateRangeFilterProps = {}) {
     const router = useRouter();
@@ -78,10 +80,10 @@ export function DateRangeFilter({
 
     return (
         <div
-            className="flex flex-col sm:flex-row items-stretch sm:items-end gap-4 bg-white p-4 rounded-lg border border-gray-200 shadow-sm"
+            className={`flex flex-col sm:flex-row items-stretch sm:items-end gap-4 bg-white p-4 rounded-lg border border-gray-200 shadow-sm ${compact ? 'sm:flex-wrap sm:gap-2 sm:border-0 sm:bg-transparent sm:p-0 sm:shadow-none' : ''}`}
         >
             <div className="min-w-0 flex-1 sm:flex-none">
-                <label htmlFor="startDate" className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="startDate" className={`block text-sm font-medium text-gray-700 mb-1 ${compact ? 'sm:text-xs' : ''}`}>
                     {startLabel}
                 </label>
                 <input
@@ -91,11 +93,11 @@ export function DateRangeFilter({
                     value={startDate}
                     max={endDate || undefined}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border text-gray-900"
+                    className={`block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border text-gray-900 ${compact ? 'sm:h-9 sm:w-36 sm:py-1.5' : ''}`}
                 />
             </div>
             <div className="min-w-0 flex-1 sm:flex-none">
-                <label htmlFor="endDate" className="block text-sm font-medium text-gray-700 mb-1">
+                <label htmlFor="endDate" className={`block text-sm font-medium text-gray-700 mb-1 ${compact ? 'sm:text-xs' : ''}`}>
                     {endLabel}
                 </label>
                 <input
@@ -105,7 +107,7 @@ export function DateRangeFilter({
                     value={endDate}
                     min={startDate || undefined}
                     onChange={(e) => setEndDate(e.target.value)}
-                    className="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border text-gray-900"
+                    className={`block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm p-2 border text-gray-900 ${compact ? 'sm:h-9 sm:w-36 sm:py-1.5' : ''}`}
                 />
             </div>
             <div className="grid grid-cols-2 gap-2 sm:flex">

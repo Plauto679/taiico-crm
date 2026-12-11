@@ -217,3 +217,19 @@ color en el cuerpo. Guarda cada corte JSON/HTML/CSV y estado por semana en
 `.runtime/renewal-portfolio-reports/`. Una entrega incierta no se reintenta
 sin revisar primero el correo enviado y el estado. `--dry-run` solo genera
 vista previa y resumen, sin enviar ni reclamar el periodo.
+
+### Informe semanal AARCO
+
+`com.taiico.crm.renewal-aarco-report` ejecuta `send_renewal_portfolio_report.py --aarco`
+cada 5 minutos y consulta `renewal_aarco_weekly` en Mails automáticos. Por defecto:
+lunes a las 12:00, America/Mexico_City; Pamela, Verónica, Alberto y
+atencion.aseguradoras@taiico.com, sin copias. Usa la misma fuente y los estatus
+actualizados del módulo AARCO/AXA, sin restringir a claves de agentes MetLife.
+El semáforo conserva los límites del informe Taiico y excluye enviadas,
+renovadas y canceladas. Estado y snapshots independientes en
+`.runtime/renewal-aarco-reports`; una entrega incierta no se reintenta.
+Previsualización sin envío: `.venv/bin/python backend/jobs/send_renewal_portfolio_report.py --aarco --dry-run`.
+
+### Renovaciones SURA
+
+`com.taiico.crm.renewal-sura.plist` consulta cada cinco minutos. El job limita la corrida a las 07:00 de America/Mexico_City y una vez por fecha. Requiere credenciales, mapa de controles autenticados validado y `SURA_RENEWAL_ENABLED=true`. Sin esas condiciones no envía ni descarga. Puesta en marcha y recuperación: `docs/sura-renovador.md`.

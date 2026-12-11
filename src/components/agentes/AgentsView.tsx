@@ -115,6 +115,12 @@ export function AgentsView({ initialDirectory }: { initialDirectory: AgentDirect
       cell: (agent: Agent) => agent.telefono_particular || '—',
     },
     {
+      header: 'WhatsApp',
+      accessorKey: 'consentimiento_whatsapp' as keyof Agent,
+      filterValue: (agent: Agent) => agent.consentimiento_whatsapp == null ? 'Sin respuesta aplicada' : agent.whatsapp_habilitado ? 'Autorizado' : agent.recibir_comunicaciones === false ? 'Bloqueado por baja general' : 'No autorizado',
+      cell: (agent: Agent) => <span title={agent.whatsapp_actualizado ? `Respuesta del agente: ${formatDate(agent.whatsapp_actualizado.slice(0,10))}` : 'Sin respuesta aplicada para este teléfono'} className={`rounded-full px-3 py-1 text-xs font-semibold ${agent.whatsapp_habilitado ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{agent.consentimiento_whatsapp == null ? 'Sin respuesta aplicada' : agent.whatsapp_habilitado ? 'Autorizado' : agent.recibir_comunicaciones === false ? 'Bloqueado por baja general' : 'No autorizado'}</span>,
+    },
+    {
       header: 'Inicio vigencia cédula',
       accessorKey: 'inicio_vigencia_cedula' as keyof Agent,
       filterValue: (agent: Agent) => agent.inicio_vigencia_cedula ? formatDate(agent.inicio_vigencia_cedula) : 'Sin fecha de inicio',

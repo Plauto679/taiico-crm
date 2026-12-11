@@ -1,3 +1,4 @@
+import { fetchFromApi } from '@/lib/api';
 import { getCobranzaVida, getMetlifeCollectionBase } from '@/modules/cobranza/service';
 import { CobranzaView } from '@/components/cobranza/CobranzaView';
 import { DateRangeFilter } from '@/components/ui/DateRangeFilter';
@@ -12,7 +13,11 @@ export default async function CobranzaPage({
     searchParams: Promise<{ insurer?: string; startDate?: string; endDate?: string }>;
 }) {
     const params = await searchParams;
-    const insurer = params.insurer || 'Metlife';
+    const session = await fetchFromApi<{ allowed_insurers: string[] }>('/session');
+    const allowedInsurers = session.allowed_insurers.filter(value => value !== 'Promotoria SURA');
+    if (!allowedInsurers.length) return <p className="p-8">No tienes aseguradoras asignadas.</p>;
+    const insurer = params.insurer && allowedInsurers.includes(params.insurer)
+        ? params.insurer : allowedInsurers[0];
     const startDate = params.startDate;
     const endDate = params.endDate;
 
@@ -43,7 +48,7 @@ export default async function CobranzaPage({
 
                     {/* Insurer Selector */}
                     <div className="flex max-w-full overflow-x-auto rounded-md shadow-sm" role="group">
-                        {['Metlife', 'SURA', 'AARCO_AXA'].map((ins) => {
+                        {allowedInsurers.map((ins) => {
                             const label = ins === 'AARCO_AXA' ? 'AARCO & AXA' : ins;
                             return (
                                 <Link

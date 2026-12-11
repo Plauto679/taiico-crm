@@ -2,6 +2,10 @@ import { fetchFromApi } from '@/lib/api';
 
 export type Agent = {
   recibir_comunicaciones: boolean;
+  tiene_whatsapp?: boolean | null;
+  consentimiento_whatsapp?: boolean | null;
+  whatsapp_habilitado?: boolean;
+  whatsapp_actualizado?: string | null;
   row_number: number;
   fingerprint: string;
   nombre: string;
@@ -20,7 +24,7 @@ export type Agent = {
   estatus_met: string;
 };
 
-export type AgentInput = Omit<Agent, 'row_number' | 'fingerprint' | 'nombre' | 'recibir_comunicaciones'>;
+export type AgentInput = Omit<Agent, 'row_number' | 'fingerprint' | 'nombre' | 'recibir_comunicaciones' | 'tiene_whatsapp' | 'consentimiento_whatsapp' | 'whatsapp_habilitado' | 'whatsapp_actualizado'>;
 
 export type AgentDirectory = {
   version: string;

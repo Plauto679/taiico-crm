@@ -2,12 +2,12 @@
 
 import { useSearchParams } from 'next/navigation';
 
-export function RenewalInsurerLinks({ insurer, startDate, endDate, renewalType }: {
-    insurer: string; startDate: string; endDate: string; renewalType: string;
+export function RenewalInsurerLinks({ insurer, startDate, endDate, renewalType, allowedInsurers }: {
+    allowedInsurers: string[]; insurer: string; startDate: string; endDate: string; renewalType: string;
 }) {
     const current = useSearchParams();
     return <div className="hidden sm:flex max-w-full overflow-x-auto rounded-md shadow-sm" role="group" aria-label="Aseguradora">
-        {['Metlife', 'SURA', 'AARCO_AXA', 'Promotoria SURA'].map(value => {
+        {allowedInsurers.map(value => {
             const params = new URLSearchParams({
                 insurer: value,
                 startDate: current.get('startDate') || startDate,

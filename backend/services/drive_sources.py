@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Body, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from config import GOOGLE_DRIVE_SHARED_DRIVE_ID, GOOGLE_DRIVE_SOURCE_FOLDERS
@@ -16,6 +16,11 @@ from parsers.metlife_cobranza import PARSER_VERSION as METLIFE_PARSER_VERSION
 from parsers.metlife_cobranza import parse_metlife_cobranza_workbook
 from parsers.sura_cobranza import PARSER_VERSION as SURA_PARSER_VERSION
 from parsers.sura_cobranza import parse_sura_cobranza_workbook
+
+
+from services.auth import AccessProfile
+from services.authorization import current_access_profile
+from services.agent_scope import profile_allows_insurer, require_insurer_access
 
 
 router = APIRouter(prefix="/drive-sources", tags=["drive-sources"])
@@ -82,8 +87,13 @@ def parse_drive_source(parser_name: str, path: str, sheets: list[str] | None):
 
 
 @router.post("/scan")
-async def scan_drive_sources(request: DriveScanRequest = Body(default=DriveScanRequest())):
+async def scan_drive_sources(request: DriveScanRequest = Body(default=DriveScanRequest()), profile: AccessProfile = Depends(current_access_profile)):
     source_configs = resolve_source_configs(request.source_key)
+    if request.source_key:
+        for config in source_configs.values():
+            require_insurer_access(profile, config.get("insurer_id"))
+    source_configs = {key: config for key, config in source_configs.items()
+                      if profile_allows_insurer(profile, config.get("insurer_id"))}
     missing = [
         key
         for key, config in source_configs.items()
@@ -158,11 +168,15 @@ async def list_drive_source_documents(
     source_category: Optional[str] = Query(None),
     insurer_id: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
+    profile: AccessProfile = Depends(current_access_profile),
 ):
     db = SessionLocal()
     try:
         query = db.query(SourceDocument).filter(SourceDocument.storage_provider == "google_drive")
 
+        allowed = [value for (value,) in db.query(SourceDocument.insurer_id).distinct()
+                   if profile_allows_insurer(profile, value)]
+        query = query.filter(SourceDocument.insurer_id.in_(allowed))
         if source_key:
             query = query.filter(SourceDocument.metadata_json["configured_source_key"].as_string() == source_key)
         if source_category:
@@ -177,24 +191,26 @@ async def list_drive_source_documents(
 
 
 @router.get("/{source_document_id}")
-async def get_drive_source_document(source_document_id: str):
+async def get_drive_source_document(source_document_id: str, profile: AccessProfile = Depends(current_access_profile)):
     db = SessionLocal()
     try:
         source_document = db.query(SourceDocument).filter(SourceDocument.id == source_document_id).first()
         if not source_document:
             raise HTTPException(status_code=404, detail="Source document not found")
+        require_insurer_access(profile, source_document.insurer_id)
         return serialize_source_document(source_document)
     finally:
         db.close()
 
 
 @router.post("/{source_document_id}/dry-run")
-async def dry_run_drive_source_document(source_document_id: str, request: DriveDryRunRequest = Body(default=DriveDryRunRequest())):
+async def dry_run_drive_source_document(source_document_id: str, request: DriveDryRunRequest = Body(default=DriveDryRunRequest()), profile: AccessProfile = Depends(current_access_profile)):
     db = SessionLocal()
     try:
         source_document = db.query(SourceDocument).filter(SourceDocument.id == source_document_id).first()
         if not source_document:
             raise HTTPException(status_code=404, detail="Source document not found")
+        require_insurer_access(profile, source_document.insurer_id)
         if source_document.storage_provider != "google_drive" or not source_document.google_drive_file_id:
             raise HTTPException(status_code=400, detail="Source document is not a Google Drive file")
 

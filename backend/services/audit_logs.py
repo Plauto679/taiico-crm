@@ -64,7 +64,7 @@ def _action(method: str, path: str) -> str:
 
 
 def should_audit(request: Request) -> bool:
-    return request.method in MUTATING_METHODS and request.url.path not in EXCLUDED_PATHS and not request.url.path.startswith("/logs")
+    return request.method in MUTATING_METHODS and request.url.path not in EXCLUDED_PATHS and not request.url.path.startswith(("/logs", "/external/"))
 
 
 async def capture_request(request: Request) -> tuple[str | None, dict[str, Any]]:

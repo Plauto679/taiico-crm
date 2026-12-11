@@ -4,7 +4,7 @@ import uuid
 from pathlib import Path
 from sqlalchemy import (
     create_engine, Column, String, Integer, Numeric, Boolean,
-    DateTime, Date, ForeignKey, Text, JSON, UniqueConstraint, Index, func
+    DateTime, Date, ForeignKey, Text, JSON, LargeBinary, UniqueConstraint, Index, func
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
@@ -26,6 +26,46 @@ engine = create_engine(
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+class SuraEmissionLoad(Base):
+    __tablename__ = 'sura_emission_loads'
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    filename = Column(String(255), nullable=False)
+    sha256 = Column(String(64), nullable=False, index=True)
+    created_by = Column(String(320), nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+    applied_at = Column(DateTime, nullable=True, index=True)
+    base_revision = Column(String(64), nullable=False)
+    original = Column(LargeBinary, nullable=False)
+    parsed = Column(JSON, nullable=False)
+
+
+class SuraDocumentRecord(Base):
+    __tablename__ = 'sura_document_records'
+    id = Column(String(64), primary_key=True)
+    summary = Column(JSON, nullable=False)
+    evidence = Column(JSON, nullable=False)
+
+
+class SuraRenewalStatus(Base):
+    __tablename__ = 'sura_renewal_statuses'
+    policy_id = Column(String(64), primary_key=True)
+    start_date = Column(String(10), primary_key=True)
+    end_date = Column(String(10), primary_key=True)
+    status = Column(String(100), nullable=False)
+    updated_by = Column(String(320), nullable=False)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow, nullable=False)
+
+
+class SuraPolicyClient(Base):
+    __tablename__ = 'sura_policy_clients'
+    policy_id = Column(String(64), primary_key=True)
+    client_id = Column(String(36), ForeignKey('clients.id'), nullable=True, index=True)
+    source_names = Column(JSON, nullable=False, default=list)
+    agent_codes = Column(JSON, nullable=False, default=list)
+    issue = Column(Text, nullable=True)
+    client = relationship('Client', back_populates='sura_policies')
 
 def get_db():
     """Dependency helper to get a database session."""
@@ -196,6 +236,7 @@ class Client(Base):
 
     responsible_user = relationship("User", back_populates="clients")
     policies = relationship("Policy", back_populates="client")
+    sura_policies = relationship('SuraPolicyClient', back_populates='client')
     payments = relationship("Payment", back_populates="client")
     renewals = relationship("Renewal", back_populates="client")
     claims = relationship("Claim", back_populates="client")

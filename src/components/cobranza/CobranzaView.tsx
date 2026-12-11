@@ -1,8 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { CobranzaMetlifeBase, CobranzaSura, CobranzaAarco } from '@/lib/types/cobranza';
+import { CollectionFollowUpContext, CollectionFollowUpSummary } from '@/lib/types/cobranza';
+import { getCollectionFollowUpSummaries } from '@/modules/cobranza/service';
+import { CollectionHistoryModal, formatCollectionDate } from './CollectionHistoryModal';
 import { exportToExcel } from '@/lib/utils/export';
 
 interface CobranzaViewProps {
@@ -15,6 +18,48 @@ interface CobranzaViewProps {
 
 export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarcoData = [], insurer = 'Metlife' }: CobranzaViewProps) {
     const [activeTab, setActiveTab] = useState<'VIDA' | 'GMM'>('VIDA');
+
+    const branch = insurer === 'Metlife' ? activeTab : 'GENERAL';
+    const context: CollectionFollowUpContext = { insurer, branch };
+    const contextKey = `${insurer}:${branch}`;
+    const [summaryState, setSummaryState] = useState<{ key: string; data: Record<string, CollectionFollowUpSummary>; error?: string }>({ key: '', data: {} });
+    const [selected, setSelected] = useState<{ policy: string; client: string; key: string } | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    const summaries = summaryState.key === contextKey ? summaryState.data : {};
+    const summaryError = summaryState.key === contextKey ? summaryState.error : undefined;
+    const summariesLoading = summaryState.key !== contextKey;
+
+    useEffect(() => {
+        let active = true;
+        getCollectionFollowUpSummaries({ insurer, branch }).then(response => {
+            if (active) setSummaryState({ key: `${insurer}:${branch}`, data: response.summaries });
+        }).catch(error => {
+            if (active) setSummaryState({ key: `${insurer}:${branch}`, data: {}, error: error instanceof Error ? error.message : 'No fue posible cargar la bitácora.' });
+        });
+        return () => { active = false; };
+    }, [insurer, branch, attempt]);
+
+    function historyColumn<T>(policyNumber: (row: T) => string, clientName: (row: T) => string): Column<T> {
+        const summaryText = (row: T) => {
+            const summary = summaries[policyNumber(row).trim()];
+            return summary ? `${summary.latest.channel} · ${summary.latest.outcome} · ${summary.latest.username} · ${summary.latest.comment}` : 'Sin seguimiento';
+        };
+        return {
+            header: 'Bitácora', accessorKey: summaryText, filterValue: summaryText,
+            cell: row => {
+                const policy = policyNumber(row).trim();
+                const summary = summaries[policy];
+                return <button type="button" disabled={!policy} onClick={() => setSelected({ policy, client: clientName(row), key: contextKey })} className="block w-64 whitespace-normal rounded-lg border border-blue-100 bg-blue-50 p-2 text-left text-xs text-blue-900 hover:bg-blue-100 disabled:opacity-50" aria-label={`Ver bitácora de póliza ${policy}`}>
+                    {summariesLoading ? 'Cargando bitácora…' : summaryError ? 'Consultar bitácora' : summary ? <>
+                        <span className="block font-semibold">{summary.latest.channel} · {summary.latest.outcome}</span>
+                        <span className="mt-1 block">{formatCollectionDate(summary.latest.occurred_at)} · {summary.latest.username}</span>
+                        <span className="mt-1 line-clamp-2 break-words">{summary.latest.comment}</span>
+                        <span className="mt-1 block font-semibold">Ver historial ({summary.count})</span>
+                    </> : <span className="font-semibold">Sin seguimiento · Ver / agregar</span>}
+                </button>;
+            },
+        };
+    }
 
     const handleExport = () => {
         let data: (CobranzaMetlifeBase | CobranzaSura | CobranzaAarco)[] = [];
@@ -50,8 +95,8 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
         ...(['Clave Agente', 'Agente', 'Promotoría', 'RFC'] as const)
             .map(key => ({ header: key, accessorKey: key })),
     ];
-    const vidaColumns = baseColumns;
-    const gmmColumns: Column<CobranzaMetlifeBase>[] = baseColumns
+    const vidaColumns = [...baseColumns.slice(0, 2), historyColumn<CobranzaMetlifeBase>(row => row['# de Póliza'], row => row.Contratante || ''), ...baseColumns.slice(2)];
+    const gmmColumns: Column<CobranzaMetlifeBase>[] = vidaColumns
         .filter(column => column.accessorKey !== 'Prima Modal')
         .flatMap(column => column.accessorKey === 'Pagado Hasta' ? [
             { header: 'Pagado Hasta (base)', accessorKey: 'Pagado Hasta (base)' },
@@ -61,6 +106,7 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
 
     // 'Póliza', 'Contratante', 'Ramo', 'Prima Total', 'Prima Neta', '% Comisión pagado', 'Monto Comisión Neta', 'Total Comisión pagado' & 'Fecha aplicación de la póliza'
     const suraColumns = [
+        historyColumn<CobranzaSura>(row => row['Póliza'], row => row.Contratante),
         { header: 'Póliza', accessorKey: 'Póliza' as keyof CobranzaSura },
         { header: 'Contratante', accessorKey: 'Contratante' as keyof CobranzaSura },
         { header: 'Ramo', accessorKey: 'Ramo' as keyof CobranzaSura },
@@ -103,6 +149,7 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
     ];
 
     const aarcoColumns = [
+        historyColumn<CobranzaAarco>(row => row.NUM_POL, row => row.CLIENTE),
         { header: 'CIA', accessorKey: 'CIA' as keyof CobranzaAarco },
         { header: 'Póliza', accessorKey: 'NUM_POL' as keyof CobranzaAarco },
         { header: 'Cliente', accessorKey: 'CLIENTE' as keyof CobranzaAarco },
@@ -140,11 +187,6 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
 
     return (
         <div className="flex flex-col h-full space-y-4">
-            {insurer === 'Metlife' && (
-                <p className="text-sm text-white/80">
-                    Bases de Vida y GMM actualizadas desde Carga de Bases. El rango filtra por Pagado Hasta de la base. En GMM, la fecha del portal corresponde a la última consulta; queda vacía si no hay un resultado válido.
-                </p>
-            )}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-2 flex-none">
                 <div className="flex min-w-0 space-x-2 sm:space-x-4">
                     {insurer === 'Metlife' && (
@@ -182,6 +224,10 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
                 </button>
             </div>
 
+            {summaryError && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">No se pudo cargar el resumen de la bitácora. {summaryError} <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Reintentar</button></div>}
+            {selected?.key === contextKey && <CollectionHistoryModal key={`${contextKey}:${selected.policy}`} context={context} policy={selected.policy} client={selected.client} onClose={() => setSelected(null)} onSaved={(entry, count) => {
+                setSummaryState(current => ({ key: contextKey, data: { ...(current.key === contextKey ? current.data : {}), [entry.policy_number]: { latest: entry, count } }, error: current.error }));
+            }} />}
             <div className="flex-1 min-h-0 overflow-hidden">
                 {insurer === 'Metlife' ? (
                     activeTab === 'VIDA' ? (

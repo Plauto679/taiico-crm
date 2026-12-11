@@ -43,6 +43,8 @@ METLIFE_OLD_PORTAL_URL = (
     "04_Sj9CPykssy0xPLMnMz0vM0Q_0yU9PT03xLy3RL0hXVAQAEl7pog!!/"
 )
 OLD_PORTAL_ADAPTER_NAME = "metlife_gmm_old_portal"
+OLD_USERNAME_ENV = "METLIFE_OLD_PORTAL_USERNAME"
+OLD_PASSWORD_ENV = "METLIFE_OLD_PORTAL_PASSWORD"
 CLIENT_FOLDERS_PARENT_ID_ENV = "GOOGLE_DRIVE_CLIENT_FOLDERS_PARENT_ID"
 
 OldPortalStopAfter = Literal[
@@ -213,6 +215,12 @@ def upload_files_idempotently(service, local_folder: Path, drive_folder_id: str)
 class MetLifeGmmOldPortalAdapter(MetLifeGmmPortalAdapter):
     """Adapter for Consultas > Doc. Contractual in the legacy agent portal."""
 
+    def __init__(self, *, username: str | None = None, password: str | None = None, **kwargs):
+        super().__init__(username=username, password=password, **kwargs)
+        # Never inherit the new portal or quotation credentials, even if absent.
+        self.username = username or os.getenv(OLD_USERNAME_ENV)
+        self.password = password or os.getenv(OLD_PASSWORD_ENV)
+
     def run(
         self,
         task: MetLifeGmmPortalTask,
@@ -332,7 +340,8 @@ class MetLifeGmmOldPortalAdapter(MetLifeGmmPortalAdapter):
 
     def login_old_portal(self, page) -> None:
         self.username, self.password = ensure_credentials(
-            self.username, self.password
+            self.username, self.password,
+            username_env=OLD_USERNAME_ENV, password_env=OLD_PASSWORD_ENV,
         )
         body = page.locator("body")
         for _ in range(90):

@@ -19,13 +19,14 @@ export async function updateClient(
     clientId: string | null | undefined,
     originalNombre: string,
     client: Cliente,
+    generateExpediente = false,
 ): Promise<{ success: boolean; client: Cliente }> {
     return fetchFromApi('/clientes/update', {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ client_id: clientId, original_nombre: originalNombre, client }),
+        body: JSON.stringify({ client_id: clientId, original_nombre: originalNombre, client, generate_expediente: generateExpediente }),
     });
 }
 

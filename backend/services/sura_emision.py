@@ -1,0 +1,235 @@
+"""Upload, review and apply one consolidated record per SURA policy."""
+from datetime import date, datetime, timedelta
+import hashlib
+import io
+from pathlib import Path
+from zipfile import BadZipFile
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from pydantic import BaseModel
+from sqlalchemy.orm import defer
+from starlette.concurrency import run_in_threadpool
+
+from database import SessionLocal, SuraEmissionLoad
+from parsers.sura_emision import digest, parse_workbook, statistics, consolidate_policies
+from services.authorization import current_access_profile, require_module_access
+from services.agent_scope import require_insurer_access, resolve_agent_scope
+
+router = APIRouter(prefix='/sura-emision', tags=['sura-emision'])
+MAX_BYTES = 25 * 1024 * 1024
+
+
+def applied_loads(db):
+    return db.query(SuraEmissionLoad).options(defer(SuraEmissionLoad.original)).filter(
+        SuraEmissionLoad.applied_at.isnot(None)).order_by(SuraEmissionLoad.applied_at, SuraEmissionLoad.id).all()
+
+
+def revision(loads):
+    return digest([load.id for load in loads])
+
+
+def policies_from(loads):
+    policies = {}
+    for load in loads:
+        for policy in consolidate_policies(load.parsed):
+            policies[policy['id']] = {**policy, 'source': {'filename': load.filename, 'sha256': load.sha256,
+                'loaded_at': load.applied_at.isoformat() + 'Z', 'load_id': load.id}}
+    return policies
+
+
+def allowed(profile, summary):
+    scope = resolve_agent_scope(profile)
+    # Do not reveal another agent's lines in a multi-agent policy.
+    return scope is None or (bool(summary['agent_codes']) and all(scope.allows_key(k) for k in summary['agent_codes']))
+
+
+def require_view(profile, view):
+    require_insurer_access(profile, 'SURA')
+    module = {'cartera': 'cartera', 'renovaciones': 'renovaciones'}.get(view)
+    if not module or not profile.can_read(module):
+        raise HTTPException(403, 'No tienes permiso para consultar esta vista')
+
+
+def prepare_load(db, content, filename, username):
+    parsed = parse_workbook(io.BytesIO(content))
+    loads = applied_loads(db)
+    current = policies_from(loads)
+    stats = statistics(parsed)
+    incoming = {p['id'] for p in parsed['policies']}
+    stats.update(replaced_policies=len(incoming & current.keys()),
+                 preserved_policies=len(current.keys() - incoming))
+    load = SuraEmissionLoad(filename=Path(filename).name[:255], sha256=hashlib.sha256(content).hexdigest(),
+                            created_by=username, original=content, parsed=parsed, base_revision=revision(loads))
+    db.add(load)
+    db.commit()
+    return {'token': load.id, 'filename': load.filename, 'sha256': load.sha256, 'stats': stats}
+
+
+@router.post('/preview')
+async def preview(file: UploadFile = File(...), profile=Depends(require_module_access('carga_bases', operation=True))):
+    require_insurer_access(profile, 'SURA')
+    try:
+        if not (file.filename or '').lower().endswith('.xlsx'):
+            raise HTTPException(422, 'Selecciona un reporte .xlsx')
+        content = await file.read(MAX_BYTES + 1)
+        if len(content) > MAX_BYTES:
+            raise HTTPException(413, 'El reporte supera 25 MB')
+        def prepare():
+            with SessionLocal() as db:
+                return prepare_load(db, content, file.filename, profile.username)
+        return await run_in_threadpool(prepare)
+    except (ValueError, KeyError, BadZipFile) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        await file.close()
+
+
+class ApplyRequest(BaseModel):
+    complete_policies: bool = False
+
+
+def apply_load(db, token, username, complete_policies, profile=None):
+    from services.sura_clients import sync_policy_clients
+    load = db.query(SuraEmissionLoad).filter_by(id=token, created_by=username).with_for_update().first()
+    if load is None:
+        raise HTTPException(404, 'Vista previa no encontrada')
+    if load.applied_at is not None:
+        sync = sync_policy_clients(db, policies_from(applied_loads(db)).values(), profile=profile)
+        db.commit()
+        return {'applied': True, 'filename': load.filename, 'stats': statistics(load.parsed), 'client_sync': sync}
+    if not complete_policies:
+        raise HTTPException(422, 'Confirma que el reporte incluye la información completa de las pólizas incluidas')
+    if datetime.utcnow() - load.created_at > timedelta(hours=24):
+        raise HTTPException(409, 'La vista previa venció. Vuelve a analizar el archivo')
+    loads = applied_loads(db)
+    if revision(loads) != load.base_revision:
+        raise HTTPException(409, 'La base cambió después de la vista previa. Vuelve a analizar el archivo')
+    # Identical files are a successful no-op, not a new version of the portfolio.
+    if not any(old.sha256 == load.sha256 for old in loads):
+        load.applied_at = datetime.utcnow()
+        loads.append(load)
+    sync = sync_policy_clients(db, policies_from(loads).values(), profile=profile)
+    db.commit()
+    return {'applied': True, 'filename': load.filename, 'stats': statistics(load.parsed), 'client_sync': sync}
+
+
+@router.post('/apply/{token}')
+def apply(token: str, request: ApplyRequest, profile=Depends(require_module_access('carga_bases', operation=True))):
+    require_insurer_access(profile, 'SURA')
+    # Serialize applications across workers, not just within one Python process.
+    import fcntl
+    from services.base_loads import staging_root
+    with (staging_root() / 'sura-emision-apply.lock').open('a') as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            with SessionLocal() as db:
+                return apply_load(db, token, profile.username, request.complete_policies, profile)
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+@router.get('/latest')
+def latest_load(profile=Depends(require_module_access('carga_bases'))):
+    require_insurer_access(profile, 'SURA')
+    with SessionLocal() as db:
+        load = db.query(SuraEmissionLoad.filename, SuraEmissionLoad.applied_at).filter(
+            SuraEmissionLoad.applied_at.isnot(None)).order_by(
+                SuraEmissionLoad.applied_at.desc(), SuraEmissionLoad.id.desc()).first()
+        return {'latest': {'filename': load.filename, 'applied_at': load.applied_at.isoformat() + 'Z'} if load else None}
+
+
+@router.get('/periods', include_in_schema=False)
+@router.get('/policies')
+def list_policies(view: str = 'cartera', start_date: date | None = None, end_date: date | None = None,
+                 risk_type: str | None = None, profile=Depends(current_access_profile)):
+    require_view(profile, view)
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(422, 'El rango de fechas está invertido')
+    with SessionLocal() as db:
+        loads = applied_loads(db)
+        rows = []
+        excluded_dates = 0
+        available_risks = set()
+        from services.sura_document_registry import with_documents
+        for policy in with_documents(db, policies_from(loads)).values():
+            row = dict(policy)
+            if not allowed(profile, row):
+                continue
+            available_risks.update(row['risk_types'])
+            if view == 'renovaciones' and not row['valid_dates']:
+                excluded_dates += 1
+                continue
+            deadline = date.fromisoformat(row['end_date'])
+            if (start_date and deadline < start_date) or (end_date and deadline > end_date):
+                continue
+            if risk_type and risk_type not in row['risk_types']:
+                continue
+            # Detailed common/variant values are fetched only when a row is opened.
+            for field in ('common', 'varying', 'risk_details', 'references', 'reported_periods'):
+                row.pop(field, None)
+            rows.append(row)
+        from services.sura_clients import decorate_policy_clients
+        decorate_policy_clients(db, rows)
+        return {'rows': sorted(rows, key=lambda r: (r['end_date'], r['policy_key'])),
+                'excluded_date_policies': excluded_dates, 'available_risks': sorted(available_risks),
+                'latest': {'filename': loads[-1].filename, 'applied_at': loads[-1].applied_at.isoformat() + 'Z'} if loads else None}
+
+
+@router.get('/periods/{policy_id}', include_in_schema=False)
+@router.get('/policies/{policy_id}')
+def policy_detail(policy_id: str, view: str = 'cartera', profile=Depends(current_access_profile)):
+    require_view(profile, view)
+    with SessionLocal() as db:
+        from services.sura_document_registry import with_documents
+        policy = with_documents(db, policies_from(applied_loads(db))).get(policy_id)
+        if policy is None or not allowed(profile, policy):
+            raise HTTPException(404, 'Póliza no encontrada')
+        from services.sura_clients import decorate_policy_clients
+        return decorate_policy_clients(db, [policy])[0]
+
+
+class RenewalStatusRequest(BaseModel):
+    status: str | None = None
+    email: str | None = None
+    client_id: str | None = None
+    start_date: date
+    end_date: date
+
+
+@router.post('/policies/{policy_id}/renewal-status')
+def update_renewal_status(policy_id: str, request: RenewalStatusRequest,
+                          profile=Depends(require_module_access('renovaciones', operation=True))):
+    from database import SuraRenewalStatus
+    from services.renovaciones import RENEWAL_STATUS_OPTIONS
+    from services.sura_document_registry import with_documents
+    require_insurer_access(profile, 'SURA')
+    status = request.status.strip() if request.status is not None else None
+    if status is not None and status not in RENEWAL_STATUS_OPTIONS:
+        raise HTTPException(422, 'Selecciona un estatus de renovación válido')
+    with SessionLocal() as db:
+        policy = with_documents(db, policies_from(applied_loads(db))).get(policy_id)
+        if policy is None or not allowed(profile, policy):
+            raise HTTPException(404, 'Póliza no encontrada')
+        start, end = request.start_date.isoformat(), request.end_date.isoformat()
+        if (start, end) != (policy['start_date'], policy['end_date']):
+            raise HTTPException(409, 'La vigencia cambió; recarga la póliza antes de guardar')
+        if request.email is not None:
+            import re
+            from database import SuraPolicyClient
+            link = db.get(SuraPolicyClient, policy_id)
+            client = link.client if link and not link.issue else None
+            if not client or client.status == 'inactive' or client.id != request.client_id:
+                raise HTTPException(409, 'Confirma la vinculación del cliente antes de actualizar su correo')
+            email = request.email.strip()
+            if email and not re.fullmatch(r'[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+', email):
+                raise HTTPException(422, 'Introduce un correo válido')
+            client.email = email or None
+        if status is not None:
+            override = db.get(SuraRenewalStatus, (policy_id, start, end))
+            if override is None:
+                override = SuraRenewalStatus(policy_id=policy_id, start_date=start, end_date=end)
+                db.add(override)
+            override.status = status
+            override.updated_by = profile.username
+        db.commit()
+        return {'status': status}

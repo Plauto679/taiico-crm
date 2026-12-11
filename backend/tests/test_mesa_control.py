@@ -499,3 +499,117 @@ def test_hospital_requires_own_admin_checks_before_pending_registration(app,monk
     monkeypatch.setattr(mesa.mesa_pending,'register',lambda *args:{'source':'siniestros','url':'/pendientes'})
     response=call(client,item,'validate',comment='Revisión documental y de condiciones realizada',review_checks=list(item['review_checks']))
     assert response.status_code==200 and response.json()['pending_registration']['status']=='registered'
+
+
+def test_evidence_review_retains_original_and_enforces_scope_revision_and_permissions(app, monkeypatch):
+    import hashlib
+    from reportlab.pdfgen.canvas import Canvas
+    api, client, factory = app
+    item = create(client)[0].json()
+    stream = io.BytesIO(); canvas = Canvas(stream)
+    canvas.drawString(30, 700, 'RFC ABC110216R54'); canvas.save()
+    content = stream.getvalue(); digest = hashlib.sha256(content).hexdigest()
+    doc = {'id': 'document-test', 'sha256': digest, 'kind': 'Solicitud', 'name': 'test.pdf'}
+    with factory() as db:
+        case = db.get(MesaCase, item['id']); case.documents = [doc]; db.commit()
+    monkeypatch.setattr(mesa, 'read_case_document', lambda item, document_id: (doc, content))
+    reading = mesa.mesa_documents.extract_candidates(content)
+    body = {'revision': item['revision'], 'document_sha256': digest,
+            'candidate_id': reading['candidates'][0]['id'], 'decision': 'corrected',
+            'role': 'contractor', 'person': 'Empresa de prueba',
+            'corrected_value': 'ABC110216R55', 'reason': 'Verificado en imagen'}
+    url = f"/mesa-control/cases/{item['id']}/documents/document-test/review-extraction"
+    assert client.post(url, json=body).status_code == 403
+    api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', permission='consulta')
+    assert client.post(url, json=body).status_code == 403
+    api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', scope=('EKILIBRA',))
+    assert client.post(url, json=body).status_code == 404
+    api.dependency_overrides[current_access_profile] = lambda: profile(role='admin')
+    assert client.post(url, json={**body, 'document_sha256': '0'*64}).status_code == 409
+    assert client.post(url, json={**body, 'candidate_id': '0'*64}).status_code == 409
+    assert client.post(url, json={**body, 'reason': ''}).status_code == 422
+    response = client.post(url, json=body)
+    assert response.status_code == 200, response.text
+    updated = response.json()
+    assert updated['data'] == item['data'] and updated['status'] == 'draft'
+    assert client.post(url, json=body).status_code == 409
+    with factory() as db:
+        case = db.get(MesaCase, item['id'])
+        saved = case.documents[0]
+        assert saved['extraction_snapshot']['candidates'][0]['value'] == 'ABC110216R54'
+        assert saved['extraction_reviews'][0]['value'] == 'ABC110216R55'
+        assert case.history[-1]['action'] == 'evidence_reviewed'
+        assert case.history[-1]['actor']
+    assert 'extraction_snapshot' not in updated['documents'][0]
+
+
+def test_evidence_preview_is_inline_private_and_hash_bound(app, monkeypatch):
+    import hashlib
+    from unittest.mock import Mock
+    _, client, factory = app
+    item = create(client)[0].json()
+    content = b'%PDF-1.4 test'
+    with factory() as db:
+        case = db.get(MesaCase, item['id'])
+        case.documents = [{'id': 'preview', 'name': 'test.pdf', 'drive_id': 'private',
+                           'sha256': hashlib.sha256(content).hexdigest()}]
+        db.commit()
+    drive = Mock(); drive.files.return_value.get_media.return_value.execute.return_value = content
+    monkeypatch.setattr(mesa.pendientes, 'build_pending_drive_service', lambda: drive)
+    url = f"/mesa-control/cases/{item['id']}/documents/preview"
+    assert client.get(url).headers['content-disposition'].startswith('attachment;')
+    response = client.get(url + '?preview=true')
+    assert response.headers['content-disposition'].startswith('inline;')
+    assert response.headers['content-type'] == 'application/pdf'
+    assert response.headers['cache-control'] == 'no-store'
+    drive.files.return_value.get_media.return_value.execute.return_value = b'%PDF-changed'
+    assert client.get(url + '?preview=true').status_code == 409
+
+
+def test_claim_review_is_advisory_and_requires_operator_evidence(app, monkeypatch):
+    import hashlib
+    from reportlab.pdfgen.canvas import Canvas
+    api, client, factory = app
+    item = create(client, data={'client_name':'Prueba','workflow':'reembolso_gmm'})[0].json()
+    content_io=io.BytesIO();c=Canvas(content_io);c.drawString(20,700,'Informe de prueba');c.save()
+    content=content_io.getvalue();doc={'id':'report','sha256':hashlib.sha256(content).hexdigest(),'kind':'Informe médico firmado por cada médico tratante','name':'report.pdf'}
+    with factory() as db:
+        case=db.get(MesaCase,item['id']);case.documents=[doc];db.commit()
+    monkeypatch.setattr(mesa,'read_case_document',lambda item,id:(doc,content))
+    item=client.get('/mesa-control/cases/'+item['id']).json()
+    body={'revision':item['revision'],'assessment_fingerprint':item['claim_assessment']['fingerprint'],
+          'rule_id':'case_management','result':'consider_program','comment':'Revisado en documento',
+          'document_id':'report','page':1,'patient_diagnosis_documented':True}
+    url='/mesa-control/cases/'+item['id']+'/claim-review'
+    assert client.post(url,json=body).status_code==403
+    api.dependency_overrides[current_access_profile]=lambda:profile(role='admin')
+    assert client.post(url,json={**body,'patient_diagnosis_documented':False}).status_code==422
+    assert client.post(url,json={**body,'document_id':''}).status_code==422
+    assert client.post(url,json={**body,'page':2}).status_code==422
+    assert client.post(url,json={**body,'assessment_fingerprint':'0'*64}).status_code==409
+    response=client.post(url,json=body);assert response.status_code==200,response.text
+    saved=response.json();assert saved['status']=='draft' and saved['data']==item['data']
+    assert saved['claim_assessment']['case_management']['review']['result']=='consider_program'
+    assert saved['claim_assessment']['case_management']['review']['evidence']['sha256']==doc['sha256']
+    assert client.post(url,json=body).status_code==409
+
+
+def test_page_image_requires_operator_scope_and_matching_extraction_hash(app, monkeypatch):
+    import hashlib
+    from reportlab.pdfgen.canvas import Canvas
+    api,client,factory=app
+    item=create(client)[0].json();stream=io.BytesIO();c=Canvas(stream);c.drawString(20,700,'Document evidence');c.save()
+    content=stream.getvalue();digest=hashlib.sha256(content).hexdigest()
+    doc={'id':'page','sha256':digest,'name':'test.pdf','kind':'Solicitud'}
+    monkeypatch.setattr(mesa,'read_case_document',lambda item,id:(doc,content))
+    url=f"/mesa-control/cases/{item['id']}/documents/page/pages/1/image?sha256={digest}"
+    assert client.get(url).status_code==403
+    api.dependency_overrides[current_access_profile]=lambda:profile(role='admin',scope=('EKILIBRA',))
+    assert client.get(url).status_code==404
+    api.dependency_overrides[current_access_profile]=lambda:profile(role='admin')
+    assert client.get(url.replace(digest,'0'*64)).status_code==409
+    response=client.get(url)
+    assert response.status_code==200,response.text
+    assert response.content.startswith(b'\x89PNG')
+    assert response.headers['cache-control']=='no-store, private'
+    assert client.get(url.replace('/pages/1/','/pages/2/')).status_code==422

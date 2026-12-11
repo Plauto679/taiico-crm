@@ -1,5 +1,6 @@
 'use client';
 
+import { PlautoLoading } from '@/components/ui/PlautoLoading';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DataTable } from '@/components/ui/DataTable';
@@ -16,13 +17,16 @@ interface RenovacionesViewProps {
     aarcoRenewals?: RenovacionAarco[];
     promotoriaSuraRenewals?: RenovacionPromotoriaSura[];
     insurer: string;
+    allowedInsurers: string[];
     initialTab?: 'VIDA' | 'GMM';
     initialRamo?: string;
     initialStartDate: string;
     initialEndDate: string;
 }
 
-export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRenewals = [], aarcoRenewals = [], promotoriaSuraRenewals = [], insurer, initialTab = 'VIDA', initialRamo = '', initialStartDate, initialEndDate }: RenovacionesViewProps) {
+export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRenewals = [], aarcoRenewals = [], promotoriaSuraRenewals = [], insurer, allowedInsurers, initialTab = 'VIDA', initialRamo = '', initialStartDate, initialEndDate }: RenovacionesViewProps) {
+
+    const isSura = insurer === 'SURA';
     const router = useRouter();
     const [activeTab, setActiveTab] = useState<'VIDA' | 'GMM'>(initialTab);
     const [selectedRow, setSelectedRow] = useState<any>(null);
@@ -40,7 +44,7 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
     const [search, setSearch] = useState('');
     const [ramo, setRamo] = useState(initialRamo);
     const ramoValue = (value: unknown) => String(value || 'Sin ramo').trim().toUpperCase();
-    const ramoOptions = useMemo(() => Array.from(new Set(aarcoData.map(row => ramoValue(row.RAMO)))).sort(), [aarcoData]);
+    const ramoOptions = useMemo(() => Array.from(new Set((isSura ? suraData : aarcoData).map(row => ramoValue(row.RAMO)))).sort(), [aarcoData, suraData, isSura]);
     const normalizeSearch = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
     const activeRenewals = insurer === 'Metlife'
@@ -53,14 +57,14 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
 
     const searchedRenewals = useMemo(() => {
         const query = normalizeSearch(search.trim());
-        const rows = insurer === 'AARCO_AXA' && ramo
-            ? aarcoData.filter(row => ramoValue(row.RAMO) === ramo)
+        const rows = (insurer === 'AARCO_AXA' || isSura) && ramo
+            ? (isSura ? suraData : aarcoData).filter(row => ramoValue(row.RAMO) === ramo)
             : activeRenewals;
         if (!query) return rows;
         return rows.filter(row => Object.values(row).some(value =>
             (typeof value === 'string' || typeof value === 'number') && normalizeSearch(String(value)).includes(query)
         ));
-    }, [activeRenewals, aarcoData, insurer, ramo, search]);
+    }, [activeRenewals, aarcoData, suraData, isSura, insurer, ramo, search]);
 
     useEffect(() => setVidaData(vidaRenewals), [vidaRenewals]);
     useEffect(() => setGmmData(gmmRenewals), [gmmRenewals]);
@@ -235,8 +239,8 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
         router.refresh();
     };
 
-    const handleEmailSent = async () => {
-        updateSelectedRenewal({ ESTATUS_DE_RENOVACION: 'Enviada Manual' });
+    const handleEmailSent = async (status: 'Enviada Manual' | 'Enviado al agente' | 'Enviado al prospectador') => {
+        updateSelectedRenewal({ ESTATUS_DE_RENOVACION: status });
         router.refresh();
     };
 
@@ -282,7 +286,7 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
             }
         },
         { header: 'Pagado Hasta', accessorKey: 'PAGADO_HASTA' as keyof RenovacionVida },
-        { header: 'Estatus Renovación', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionVida },
+        { header: 'Estatus Renovación', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionVida, filterChoices: ['Cancelada', 'Cliente no tomará renovacion'] },
         {
             header: 'Expediente',
             accessorKey: 'EXPEDIENTE' as keyof RenovacionVida,
@@ -318,7 +322,7 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
         { header: 'Agente', accessorKey: 'AGENTE' as keyof RenovacionGMM },
         { header: 'Nombre', accessorKey: 'NOMBRE' as keyof RenovacionGMM },
         { header: 'Promotoría', accessorKey: 'PROMOTORIA' as keyof RenovacionGMM },
-        { header: 'Estatus Renovación', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionGMM },
+        { header: 'Estatus Renovación', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionGMM, filterChoices: ['Cancelada', 'Cliente no tomará renovacion'] },
         {
             header: 'Expediente',
             accessorKey: 'EXPEDIENTE' as keyof RenovacionGMM,
@@ -342,7 +346,7 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
         },
         { header: 'Periodicidad', accessorKey: 'PERIODICIDAD_PAGO' as keyof RenovacionSura },
         { header: 'Prospectador', accessorKey: 'PROSPECTADOR' as keyof RenovacionSura },
-        { header: 'Estatus', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionSura },
+        { header: 'Estatus', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionSura, filterChoices: ['Cancelada', 'Cliente no tomará renovacion'] },
         {
             header: 'Expediente',
             accessorKey: 'EXPEDIENTE' as keyof RenovacionSura,
@@ -370,7 +374,7 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
                 return new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(row['PRIMA NETA ANUAL']);
             }
         },
-        { header: 'Estatus de Renovación', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionAarco },
+        { header: 'Estatus de Renovación', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionAarco, filterChoices: ['Cancelada', 'Cliente no tomará renovacion'] },
         {
             header: 'Expediente',
             accessorKey: 'EXPEDIENTE' as keyof RenovacionAarco,
@@ -398,7 +402,7 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
         { header: 'Procedencia', accessorKey: 'PROCEDENCIA' as keyof RenovacionPromotoriaSura },
         { header: 'Poliza Anterior', accessorKey: 'Poliza anterior' as keyof RenovacionPromotoriaSura },
         { header: 'Llave Póliza', accessorKey: 'Llave Póliza' as keyof RenovacionPromotoriaSura },
-        { header: 'Estatus de Renovación', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionPromotoriaSura },
+        { header: 'Estatus de Renovación', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionPromotoriaSura, filterChoices: ['Cancelada', 'Cliente no tomará renovacion'] },
         {
             header: 'Expediente',
             accessorKey: 'EXPEDIENTE' as keyof RenovacionPromotoriaSura,
@@ -408,25 +412,27 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
     ];
 
     return (
-        <div className="flex min-h-0 flex-col h-full gap-2 sm:gap-4">
+        <div className="flex min-h-0 flex-col h-full gap-2">
             <div className="flex-none sm:hidden">
                 <button type="button" aria-expanded={controlsOpen} aria-controls="renewal-controls" onClick={() => setControlsOpen(!controlsOpen)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/30 px-3 py-2 text-left text-sm text-white">
                     <span><span className="font-semibold">{insurer === 'AARCO_AXA' ? 'AARCO & AXA' : insurer}</span><span className="ml-2 text-xs text-white/80">{dateRange.start.split('-').reverse().join('/')} – {dateRange.end.split('-').reverse().join('/')}</span></span>
                     <span className="shrink-0 font-semibold">{controlsOpen ? 'Cerrar ▴' : 'Filtros ▾'}</span>
                 </button>
             </div>
-            <div id="renewal-controls" className={`${controlsOpen ? 'block' : 'hidden'} max-h-[45dvh] flex-none space-y-3 overflow-y-auto sm:block sm:max-h-none sm:overflow-visible`}>
+            <div className="flex-none space-y-2 sm:flex sm:flex-wrap sm:items-end sm:gap-3 sm:space-y-0 sm:rounded-lg sm:border sm:border-slate-200 sm:bg-white sm:p-3" data-renewal-toolbar>
+            <div id="renewal-controls" className={`${controlsOpen ? 'block' : 'hidden'} max-h-[45dvh] flex-none space-y-3 overflow-y-auto sm:contents sm:max-h-none sm:space-y-0 sm:overflow-visible`}>
                 <label className="block text-sm text-white sm:hidden">Aseguradora
                     <select aria-label="Aseguradora" value={insurer} onChange={event => { const params = new URLSearchParams(window.location.search); params.set('insurer', event.target.value); if (event.target.value === 'Metlife') params.set('renewalType', activeTab); else params.delete('renewalType'); params.delete('ramo'); window.location.assign(`/renovaciones?${params.toString()}`); }} className="mt-1 w-full rounded-lg bg-white p-2.5 text-base text-slate-900">
-                        {['Metlife','SURA','AARCO_AXA','Promotoria SURA'].map(value => <option key={value} value={value}>{value === 'AARCO_AXA' ? 'AARCO & AXA' : value}</option>)}
+                        {allowedInsurers.map(value => <option key={value} value={value}>{value === 'AARCO_AXA' ? 'AARCO & AXA' : value}</option>)}
                     </select>
                 </label>
             {insurer === 'Metlife' && activeTab === 'GMM' && (
-                <p className="text-sm text-white/80">
+                <p className="text-sm text-white/80 sm:order-last sm:basis-full sm:text-xs sm:text-slate-500">
                     Base: dato del archivo cargado. Portal: última consulta automatizada; queda vacío si no hay un resultado válido. La hora de consulta se muestra en UTC.
                 </p>
             )}
             <DateRangeFilter
+                compact
                 initialStartDate={dateRange.start}
                 initialEndDate={dateRange.end}
                 startLabel="Fin de vigencia desde"
@@ -434,11 +440,11 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
                 initializeUrl={false}
                 onApply={async (start, end) => { await handleDateRangeApply(start, end); setControlsOpen(false); }}
             />
-                <button type="button" onClick={handleExport} className="rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white sm:hidden">Exportar Excel</button>
+                <button type="button" onClick={handleExport} className={'rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white sm:hidden'}>Exportar Excel</button>
             </div>
-            {insurer === 'AARCO_AXA' && (
-                <div className="flex flex-wrap items-end gap-3 rounded-lg bg-white p-4">
-                    <label htmlFor="aarco-ramo" className="text-sm font-medium text-slate-700">Ramo
+            {(insurer === 'AARCO_AXA' || isSura) && (
+                <div className="flex flex-wrap items-end gap-3 rounded-lg bg-white p-4 sm:flex-none sm:p-0">
+                    <label htmlFor="aarco-ramo" className="text-sm font-medium text-slate-700 sm:text-xs">{isSura ? 'Ramo / tipo de riesgo' : 'Ramo'}
                         <select id="aarco-ramo" value={ramo} onChange={event => {
                             const value = event.target.value;
                             setRamo(value);
@@ -446,32 +452,33 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
                             if (value) params.set('ramo', value); else params.delete('ramo');
                             params.delete('renewalType');
                             window.history.replaceState(window.history.state, '', `${window.location.pathname}?${params.toString()}`);
-                        }} className="mt-1 block rounded-md border border-slate-300 bg-white p-2.5 text-slate-900">
+                        }} className="mt-1 block rounded-md border border-slate-300 bg-white p-2.5 text-slate-900 sm:h-9 sm:w-44 sm:px-2 sm:py-1.5 sm:text-sm">
                             <option value="">Todos los ramos</option>
                             {Array.from(new Set([...ramoOptions, ...(ramo ? [ramo] : [])])).map(value => <option key={value} value={value}>{value}</option>)}
                         </select>
                     </label>
-                    <p role="status" className="pb-2 text-sm text-slate-600">{searchedRenewals.length} renovaciones en el rango seleccionado</p>
+                    <p role="status" className="pb-2 text-sm text-slate-600 sm:hidden">{searchedRenewals.length} renovaciones en el rango seleccionado</p>
                 </div>
             )}
-            <div className="relative flex-none">
+            <div className={'relative flex-none sm:min-w-48 sm:flex-1'}>
                 <label htmlFor="renewal-search" className="sr-only">Buscar cliente o póliza</label>
-                <input id="renewal-search" type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar cliente o póliza…" className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-base text-slate-900" />
+                <input id="renewal-search" type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar cliente o póliza…" className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-base text-slate-900 sm:h-9 sm:py-1.5 sm:text-sm" />
+            </div>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-2 flex-none">
-                <div className="flex min-w-0 space-x-2 sm:space-x-4">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
                     {insurer === 'Metlife' && (
                         <>
                             <button
                                 disabled={isLoading}
-                                className={`px-4 py-2 font-medium ${activeTab === 'VIDA' ? 'border-b-2 border-white text-white' : 'text-white/70 hover:text-white'}`}
+                                className={`px-4 py-2 font-medium sm:px-2 sm:py-1.5 sm:text-sm ${activeTab === 'VIDA' ? 'border-b-2 border-white text-white' : 'text-white/70 hover:text-white'}`}
                                 onClick={() => handleTabChange('VIDA')}
                             >
                                 Vida
                             </button>
                             <button
                                 disabled={isLoading}
-                                className={`px-4 py-2 font-medium ${activeTab === 'GMM' ? 'border-b-2 border-white text-white' : 'text-white/70 hover:text-white'}`}
+                                className={`px-4 py-2 font-medium sm:px-2 sm:py-1.5 sm:text-sm ${activeTab === 'GMM' ? 'border-b-2 border-white text-white' : 'text-white/70 hover:text-white'}`}
                                 onClick={() => handleTabChange('GMM')}
                             >
                                 GMM
@@ -479,39 +486,37 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
                         </>
                     )}
                     {insurer === 'SURA' && (
-                        <span className="px-4 py-2 font-medium border-b-2 border-white text-white">
+                        <span className="px-4 py-2 font-medium sm:px-2 sm:py-1.5 sm:text-sm border-b-2 border-white text-white">
                             SURA Renovaciones
                         </span>
                     )}
                     {insurer === 'AARCO_AXA' && (
-                        <span className="px-4 py-2 font-medium border-b-2 border-white text-white">
+                        <span className="px-4 py-2 font-medium sm:px-2 sm:py-1.5 sm:text-sm border-b-2 border-white text-white">
                             AARCO & AXA Renovaciones
                         </span>
                     )}
                     {insurer === 'Promotoria SURA' && (
-                        <span className="px-4 py-2 font-medium border-b-2 border-white text-white">
+                        <span className="px-4 py-2 font-medium sm:px-2 sm:py-1.5 sm:text-sm border-b-2 border-white text-white">
                             Promotoría SURA Renovaciones
                         </span>
                     )}
+                    <span role="status" className={'hidden text-xs text-white/80 sm:inline'}>{searchedRenewals.length} renovaciones</span>
                 </div>
                 <button
                     onClick={handleExport}
-                    className="hidden sm:block rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700"
+                    className={'hidden sm:block rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700'}
                 >
                     Exportar Excel
                 </button>
             </div>
 
-            {isLoading && (
-                <div className="rounded-md border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700" role="status">
-                    Cargando renovaciones de {insurer === 'Metlife' ? activeTab : insurer}…
-                </div>
-            )}
+            {isLoading && <PlautoLoading compact label={`Cargando renovaciones de ${insurer === 'Metlife' ? activeTab : insurer}…`} />}
             {loadError && (
                 <div className="rounded-md border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-700" role="alert">
                     {loadError}
                 </div>
             )}
+
 
             <div className="flex-1 min-h-0 overflow-hidden">
                 {insurer === 'Metlife' ? (
@@ -575,6 +580,7 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
                     onClose={() => setIsModalOpen(false)}
                     onSave={handleSaveStatus}
                     onEmailSent={handleEmailSent}
+                    onFolderLinked={url => { updateSelectedRenewal({ EXPEDIENTE: url }); router.refresh(); }}
                     currentStatus={selectedRow.ESTATUS_DE_RENOVACION}
                     currentExpediente={selectedRow.EXPEDIENTE}
                     currentEmail={selectedRow.Email}

@@ -41,20 +41,21 @@ def is_closed(row: dict) -> bool:
     return normalized(row.get('status')) in {'renewed', 'cancelled', 'canceled'} or normalized(row.get('renewal_status')) in {
         'renovada', 'renovado', 'renovado automatico', 'renovada automaticamente',
         'renovada manual', 'cancelada', 'cancelado', 'cancelada / falta de pago',
+        'cliente no tomara renovacion',
     }
 
 
-def build_report(rows: list[dict], generated_on: date) -> dict:
+def build_report(rows: list[dict], generated_on: date, *, aarco: bool = False) -> dict:
     # Identity includes the renewal period: a past renewal never closes the next one.
     grouped: dict[tuple, list[dict]] = {}
     for row in rows:
         code = str(row.get('agent_code') or '').strip().removesuffix('.0')
-        if code not in TAIICO_AGENT_CODES:
+        if not aarco and code not in TAIICO_AGENT_CODES:
             continue
         deadline = date.fromisoformat(str(row['deadline']))
         if deadline < window_start(generated_on) or traffic_light((deadline - generated_on).days) is None:
             continue
-        grouped.setdefault((row['policy_number'], deadline.isoformat()), []).append(row)
+        grouped.setdefault((row.get('insurer', '') if aarco else '', row['policy_number'], deadline.isoformat()), []).append(row)
     policies = []
     for matches in grouped.values():
         if any(is_closed(row) for row in matches):
@@ -68,8 +69,9 @@ def build_report(rows: list[dict], generated_on: date) -> dict:
         'generated_on': generated_on.isoformat(),
         'window_start': window_start(generated_on).isoformat(),
         'window_end': (generated_on + timedelta(days=45)).isoformat(),
-        'scope': 'MetLife GMM · cartera con envío directo al cliente',
-        'agent_codes': sorted(TAIICO_AGENT_CODES),
+        'title': 'Informe de Renovaciones AARCO' if aarco else 'Informe de Renovaciones cartera Taiico',
+        'scope': 'Cartera AARCO/AXA' if aarco else 'MetLife GMM · cartera con envío directo al cliente',
+        'agent_codes': [] if aarco else sorted(TAIICO_AGENT_CODES),
         'counts': {color: sum(row['traffic_light'] == color for row in policies) for color in ('rojo','amarillo','verde')},
         'overdue_count': sum(row['days'] < 0 for row in policies),
         'count': len(policies), 'policies': policies,
@@ -99,13 +101,32 @@ def load_report(generated_on: date) -> dict:
     return build_report(rows, generated_on)
 
 
+def load_aarco_report(generated_on: date) -> dict:
+    from services.aarco_base_loads import renewal_rows
+    source = renewal_rows(window_start(generated_on), generated_on + timedelta(days=45))
+    rows = []
+    for item in source:
+        rows.append({
+            'policy_number': str(item['POLIZA']), 'deadline': item['FIN VIGENCIA'],
+            'client': item.get('CONTRATANTE', ''), 'agent_code': '',
+            'agent_name': item.get('AGENTE', ''), 'insurer': item.get('ASEGURADORA', ''),
+            'status': 'cancelled' if normalized(item.get('ESTATUS')) in {'cancelada', 'cancelado'} else '',
+            'renewal_status': item.get('ESTATUS_DE_RENOVACION') or '',
+        })
+    return build_report(rows, generated_on, aarco=True)
+
+
+def agent_label(row: dict) -> str:
+    return f"{row['agent_name']} ({row['agent_code']})" if row.get('agent_code') else str(row.get('agent_name') or '')
+
+
 def report_text(report: dict) -> str:
-    lines = ['Informe de Renovaciones cartera Taiico', f"Corte: {report['generated_on']} · {report['scope']}",
+    lines = [report['title'], f"Corte: {report['generated_on']} · {report['scope']}",
              'Rojo: vencidas y 0–10 días | Amarillo: 11–30 días | Verde: 31–45 días para el fin de vigencia.',
              'Solo pólizas pendientes de envío; vencidas de los últimos tres meses y próximas a vencer en 45 días. Se excluyen enviadas, renovadas y canceladas.',
              ' | '.join(f'{SEMAPHORE[color]} {color.title()}: {count}' for color, count in report['counts'].items())]
     for row in report['policies'][:50]:
-        lines.append(f"{SEMAPHORE[row['traffic_light']]} {row['traffic_light'].upper()} | {row['days']} días | {row['deadline']} | {row['policy_number']} | {row['client']} | {row['agent_name']} ({row['agent_code']}) | {row['renewal_status'] or 'Sin estatus registrado'}")
+        lines.append(f"{SEMAPHORE[row['traffic_light']]} {row['traffic_light'].upper()} | {row['days']} días | {row['deadline']} | {row['policy_number']} | {row['client']} | {agent_label(row)} | {row['renewal_status'] or 'Sin estatus registrado'}")
     if not report['policies']:
         lines.append('No hay renovaciones pendientes de envío en el periodo revisado para esta cartera.')
     lines.append('Consulta el archivo CSV adjunto para el detalle completo de todas las pólizas.')
@@ -151,11 +172,11 @@ def report_html(report: dict) -> str:
         headings = ''.join(f'<th style="{cell}">{heading}</th>' for heading in ('Semáforo','Póliza','Contratante','Agente','Fin de vigencia','Días restantes','Estatus registrado'))
         table_rows = []
         for row in policies:
-            values = [f"{SEMAPHORE[color]} {color.title()}", row['policy_number'], row['client'], f"{row['agent_name']} ({row['agent_code']})", row['deadline'], row['days'], row['renewal_status'] or 'Sin estatus registrado']
+            values = [f"{SEMAPHORE[color]} {color.title()}", row['policy_number'], row['client'], f"{agent_label(row)}", row['deadline'], row['days'], row['renewal_status'] or 'Sin estatus registrado']
             table_rows.append('<tr>'+''.join(f'<td style="{cell}">{escape(str(value))}</td>' for value in values)+'</tr>')
         sections.append(f'<table style="border-collapse:collapse;width:100%;font-size:13px"><thead><tr>{headings}</tr></thead><tbody>'+''.join(table_rows)+'</tbody></table>')
     return ('<!doctype html><html><body style="font-family:Arial,sans-serif;color:#172033;margin:24px">'
-            '<h1 style="background:#093b5b;color:white;padding:20px;border-bottom:5px solid #00afd4">TAIICO · Informe de Renovaciones cartera Taiico</h1>'
+            f'<h1 style="background:#093b5b;color:white;padding:20px;border-bottom:5px solid #00afd4">TAIICO · {escape(report["title"])}</h1>'
             f"<p>Corte: <strong>{escape(report['generated_on'])}</strong> · Periodo: {escape(report['window_start'])} al {escape(report['window_end'])} · Hora de CDMX.</p>"
             f"<p>{escape(report['scope'])}. <strong>{report['count']} pólizas pendientes de envío; {report['overdue_count']} vencidas.</strong></p>"
             '<p>Días restantes para el fin de vigencia. Solo pendientes de envío. Se excluyen las pólizas ya enviadas, renovadas o canceladas. Las vencidas se limitan a los últimos tres meses.</p>'
@@ -174,9 +195,9 @@ def report_csv(report: dict) -> bytes:
 
 def deliver_report(report: dict, config: dict) -> None:
     send_email_smtp(
-        subject=f"Informe de Renovaciones cartera Taiico · {report['generated_on']}",
+        subject=f"{report['title']} · {report['generated_on']}",
         body=report_text(report), html_body=report_html(report),
         recipients=config['recipients'], cc_recipients=config.get('cc_recipients', []),
         settings=smtp_settings_for(config['sender']),
-        attachments=[{'name': f"renovaciones-taiico-{report['generated_on']}.csv", 'content': report_csv(report), 'mime_type': 'text/csv'}],
+        attachments=[{'name': f"renovaciones-{'aarco' if report['scope'] == 'Cartera AARCO/AXA' else 'taiico'}-{report['generated_on']}.csv", 'content': report_csv(report), 'mime_type': 'text/csv'}],
     )

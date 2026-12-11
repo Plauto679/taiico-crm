@@ -6,7 +6,7 @@ import Image from 'next/image';
 import { ArrowUp, Check, ExternalLink, FileText, Loader2, MessageCircle, Minus, Search, ShieldCheck, Sparkles, Trash2, X } from 'lucide-react';
 import styles from './Plauto.module.css';
 
-type Status = { available: boolean; chat_ready: boolean; legacy_ready: boolean; username: string };
+type Status = { external_connections_enabled?: boolean; available: boolean; can_search_clients?: boolean; tools?: string[]; chat_ready: boolean; legacy_ready: boolean; username: string };
 type Source = { id: string; title: string; source: string; url: string };
 type Contact = { correo: string; telefono: string };
 type Proposal = { id: string; title: string; before: Contact; after: Contact; status: string };
@@ -35,7 +35,7 @@ function Avatar({ thinking = false }: { thinking?: boolean }) {
 }
 
 function safeSource(url: string) {
-    if (url === '/clientes') return url;
+    if (['/clientes', '/polizas', '/renovaciones', '/cobranza', '/pendientes'].includes(url)) return url;
     try {
         const parsed = new URL(url);
         return parsed.protocol === 'https:' && parsed.hostname === 'drive.google.com' ? parsed.href : null;
@@ -101,7 +101,7 @@ function PlautoSession({ pathname }: { pathname: string }) {
                 setMessages([]); setStatus(null); setOpen(false); return;
             }
             setStatus(latest);
-            const answer = await api<Answer>('chat', { message: question, previous_questions: prior, search_only: searchOnly || !latest.chat_ready }, abort.current.signal);
+            const answer = await api<Answer>('chat', { message: question, previous_questions: prior, search_only: (searchOnly && latest.can_search_clients !== false) || !latest.chat_ready }, abort.current.signal);
             if (owner.current !== requestOwner) return;
             setMessages(current => [...current, { id: crypto.randomUUID(), role: 'assistant' as const, text: answer.answer, sources: answer.sources, proposals: answer.proposals, clients: answer.clients }].slice(-60));
         } catch (err) {
@@ -139,7 +139,7 @@ function PlautoSession({ pathname }: { pathname: string }) {
     };
 
     if (!status?.available) return null;
-    const searching = searchOnly || !status.chat_ready;
+    const searching = status.can_search_clients !== false && (searchOnly || !status.chat_ready);
     return <div className={styles.root}>
         {open && <section className={styles.panel} role="dialog" aria-modal="false" aria-label="Chat con Plauto" onKeyDown={event => { if (event.key === 'Escape') close(); }}>
             <header className={styles.header}>
@@ -148,15 +148,15 @@ function PlautoSession({ pathname }: { pathname: string }) {
                 <button type="button" aria-label="Borrar conversación" title="Borrar conversación" disabled={busy || !!actionBusy} onClick={() => { setMessages([]); setError(''); setDraft(''); }}><Trash2 size={16} /></button>
                 <button type="button" aria-label="Minimizar Plauto" onClick={close}><Minus size={20} /></button>
             </header>
-            <div className={styles.scope}><ShieldCheck size={13} /><span>Sólo expedientes autorizados para tu usuario</span></div>
-            {!status.chat_ready && <div className={styles.notice}>El chat está pendiente de activación. Ya puedes buscar clientes y abrir sus documentos por nombre, RFC o póliza.</div>}
-            {status.chat_ready && !status.legacy_ready && <div className={styles.notice}>Drive antiguo pendiente de conexión. Plauto indicará qué fuentes pudo consultar.</div>}
+            <div className={styles.scope}><ShieldCheck size={13} /><span>Sólo información autorizada para tu usuario</span></div>
+            {!status.chat_ready && <div className={styles.notice}>{status.can_search_clients !== false ? 'El chat está pendiente de activación. Ya puedes buscar clientes por nombre, RFC o póliza.' : 'El chat está pendiente de activación. Las consultas de tus módulos estarán disponibles al activarlo.'}</div>}
+            {status.chat_ready && status.can_search_clients !== false && !status.legacy_ready && <div className={styles.notice}>Drive antiguo pendiente de conexión. Plauto indicará qué fuentes pudo consultar.</div>}
             <div className={styles.messages} role="log" aria-label="Conversación" aria-live="polite" aria-relevant="additions text">
                 {messages.length === 0 && <div className={styles.welcome}>
                     <span className={styles.eyebrow}>MENOS VUELTAS. MÁS CLARIDAD.</span>
                     <h3>Hola, soy Plauto.</h3><p>{searching ? 'Encontremos ese expediente.' : '¿Qué resolvemos hoy?'}</p>
                     <div className={styles.suggestions}>
-                        {(searching ? ['Buscar por nombre del cliente', 'Buscar por número de póliza'] : ['Encuentra el expediente de…', '¿Qué documentos tiene…?', 'Ayúdame a actualizar un contacto']).map(text => <button key={text} type="button" onClick={() => { setDraft(searching ? '' : text); input.current?.focus(); }}><Search size={15} />{text}<span>↗</span></button>)}
+                        {(searching ? ['Buscar por nombre del cliente', 'Buscar por número de póliza'] : [...(status.tools?.includes('list_policies') ? ['Consulta mis pólizas'] : []), ...(status.tools?.includes('list_renewals') ? ['¿Qué renovaciones vencen este mes?'] : []), ...(status.tools?.includes('list_receivables') ? ['Consulta mi cobranza de este mes'] : []), ...(status.tools?.includes('list_pending_items') ? ['Consulta mis pendientes de este mes'] : []), ...(status.can_search_clients !== false ? ['Encuentra el expediente de…'] : [])]).map(text => <button key={text} type="button" onClick={() => { setDraft(searching ? '' : text); input.current?.focus(); }}><Search size={15} />{text}<span>↗</span></button>)}
                     </div>
                     <p className={styles.hint}>Consulta las fuentes antes de tomar una decisión sobre una póliza o siniestro.</p>
                 </div>}
@@ -179,9 +179,9 @@ function PlautoSession({ pathname }: { pathname: string }) {
             </div>
             {error && <div className={styles.error} role="alert">{error}<button type="button" aria-label="Cerrar aviso" onClick={() => setError('')}><X size={14} /></button></div>}
             <form className={styles.composer} onSubmit={submit}>
-                {status.chat_ready && <div className={styles.modes}><button type="button" aria-pressed={!searchOnly} onClick={() => setSearchOnly(false)}><Sparkles size={12} />Conversar</button><button type="button" aria-pressed={searchOnly} onClick={() => setSearchOnly(true)}><Search size={12} />Buscar cliente</button></div>}
+                {status.chat_ready && <div className={styles.modes}><button type="button" aria-pressed={!searchOnly} onClick={() => setSearchOnly(false)}><Sparkles size={12} />Conversar</button>{status.can_search_clients !== false && <button type="button" aria-pressed={searchOnly} onClick={() => setSearchOnly(true)}><Search size={12} />Buscar cliente</button>}</div>}
                 <div className={styles.inputRow}><textarea ref={input} value={draft} maxLength={4000} rows={2} onChange={event => setDraft(event.target.value)} placeholder={searching ? 'Nombre, RFC o número de póliza…' : 'Pregúntale a Plauto…'} aria-label="Mensaje para Plauto" onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} /><button type="submit" aria-label="Enviar mensaje" disabled={busy || !draft.trim()}>{busy ? <Loader2 size={19} className={styles.spin} /> : <ArrowUp size={20} />}</button></div>
-                <p>Los cambios requieren tu confirmación.</p>
+                <p>Los cambios requieren tu confirmación. {status.external_connections_enabled && <a href="/api/external/connections" target="_blank" rel="noopener noreferrer">Mis conexiones de IA</a>}</p>
             </form>
         </section>}
         <button ref={launcher} type="button" className={`${styles.launcher} ${open ? styles.launcherOpen : ''}`} onClick={() => setOpen(!open)} aria-label={open ? 'Cerrar chat con Plauto' : 'Abrir chat con Plauto'} aria-expanded={open}>

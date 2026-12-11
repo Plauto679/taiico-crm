@@ -11,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from database import Base, Client, ClientPromotoria, User, PlautoAction, AuditLog
 from services import plauto, plauto_drive
+from services.crm_capabilities import operations
 from services.auth import AccessProfile, PROMOTORIAS
 
 
@@ -23,7 +24,7 @@ def db(monkeypatch):
     engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
-    monkeypatch.setattr(plauto, 'SessionLocal', factory)
+    monkeypatch.setattr(operations, 'SessionLocal', factory)
     monkeypatch.setenv('PLAUTO_ENABLED', 'true')
     with factory() as session:
         session.add(User(id='owner', name='Owner', email='owner@example.test', role='admin'))
@@ -215,12 +216,12 @@ def test_overview_respects_module_permissions_and_agent_policy_scope(db):
     from database import Policy, Renewal
     with db() as session:
         for key in ['p1', 'p2']:
-            session.add(Policy(id=key, policy_number=key, client_id='a', insurer_id='carrier', product_id='product', effective_start_date=date(2026,1,1), effective_end_date=date(2027,1,1), premium_amount=100, payment_frequency='annual', responsible_user_id='owner'))
+            session.add(Policy(id=key, policy_number=key, client_id='a', insurer_id='metlife', product_id='product', effective_start_date=date(2026,1,1), effective_end_date=date(2027,1,1), premium_amount=100, payment_frequency='annual', responsible_user_id='owner'))
             session.add(Renewal(id='r'+key, original_policy_id=key, client_id='a', renewal_deadline=date(2027,1,1)))
         session.commit()
     assert plauto.client_overview('a', profile())['policies'] == []
     agent = AccessProfile(username='agent', role='agente', promotorias=('TAIICO',), rfc='agent', aseguradoras=('METLIFE',), module_permissions={'clientes':'lectura','cartera':'lectura','renovaciones':'lectura'})
-    with patch.object(plauto, 'profile_policy_numbers', return_value=frozenset({'p1'})), patch('services.client_promotorias.profile_policy_numbers', return_value=frozenset({'p1'})):
+    with patch.object(operations, 'profile_policy_numbers', return_value=frozenset({'p1'})), patch('services.client_promotorias.profile_policy_numbers', return_value=frozenset({'p1'})):
         result = plauto.client_overview('a', agent)
         assert [p['numero'] for p in result['policies']] == ['p1']
         assert [r['poliza'] for r in result['renewals']] == ['p1']

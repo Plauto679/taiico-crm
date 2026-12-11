@@ -55,8 +55,11 @@ export function ClientesView({ initialClients }: ClientesViewProps) {
         router.refresh();
     };
 
-    const handleUpdateClient = async (originalNombre: string, updatedClient: Cliente) => {
-        await updateClient(selectedClient?.id, originalNombre, updatedClient);
+    const handleUpdateClient = async (originalNombre: string, updatedClient: Cliente, generateExpediente = false) => {
+        const result = await updateClient(selectedClient?.id, originalNombre, updatedClient, generateExpediente);
+        setClients(current => current.map(client => client.id === result.client.id ? result.client : client));
+        setSelectedClient(result.client);
+        setSuccessMessage(generateExpediente ? 'Cliente guardado y expediente vinculado automáticamente.' : 'Cliente actualizado.');
         router.refresh();
     };
 

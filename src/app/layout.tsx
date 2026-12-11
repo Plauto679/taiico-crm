@@ -55,12 +55,11 @@ export default function RootLayout({
       <body>
         <div className="flex h-screen bg-gray-100">
           <SessionActivityGuard />
-          <NavigationProgress />
           <Plauto />
           <Sidebar />
           <main className="min-w-0 flex-1 flex flex-col overflow-hidden bg-[#34587C]">
             <ModuleHelp />
-            <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+            <div className="relative min-h-0 flex-1 overflow-hidden"><NavigationProgress />{children}</div>
           </main>
         </div>
       </body>

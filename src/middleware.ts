@@ -19,7 +19,9 @@ export function middleware(request: NextRequest) {
     const path = request.nextUrl.pathname;
 
     // Define public paths that don't require authentication
-    const isPublicPath = path === '/login'
+    const isPublicPath = path.startsWith('/.well-known/oauth-protected-resource/')
+        || path.startsWith('/.well-known/oauth-authorization-server/')
+        || path === '/login'
         || path === '/olvide-password'
         || path === '/restablecer-password'
         || path.startsWith('/encuesta/')

@@ -5,8 +5,11 @@ import tempfile
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from services.auth import AccessProfile
+from services.authorization import current_access_profile
+from services.agent_scope import require_insurer_access
 from sqlalchemy import func
 
 from config import GOOGLE_DRIVE_SOURCE_FOLDERS, METLIFE_PATHS
@@ -524,11 +527,12 @@ def refresh_and_sync_canonical_renewals(
 
 
 @router.post("/canonical/run")
-async def run_canonical_renewal_ingestion(request: CanonicalRenewalIngestionRequest):
+async def run_canonical_renewal_ingestion(request: CanonicalRenewalIngestionRequest, profile: AccessProfile = Depends(current_access_profile)):
     spec = SUPPORTED_SOURCES.get(request.source_key)
     if not spec:
         raise HTTPException(status_code=400, detail=f"No canonical renewal parser is configured for {request.source_key}")
     config = GOOGLE_DRIVE_SOURCE_FOLDERS.get(request.source_key) or {}
+    require_insurer_access(profile, config.get("insurer_id"))
     file_id = config.get("file_id")
     if not file_id:
         raise HTTPException(status_code=400, detail=f"Missing canonical Drive file ID for {request.source_key}")

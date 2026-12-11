@@ -1,5 +1,7 @@
 'use client';
 
+import { BaseLoadMetric as Metric } from './BaseLoadMetric';
+import { SuraEmissionUpload } from '@/components/sura/SuraEmissionUpload';
 import { ChangeEvent, useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Loader2, ShieldCheck, Upload } from 'lucide-react';
 import type { BaseLoadApplyResult, BaseLoadPreview, LatestBaseLoads } from '@/lib/types/baseLoads';
@@ -16,22 +18,9 @@ import {
 const number = new Intl.NumberFormat('es-MX');
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 
-function Metric({ label, value, tone = 'default' }: { label: string; value: number; tone?: 'default' | 'warning' | 'success' }) {
-    const styles = tone === 'warning'
-        ? 'border-amber-200 bg-amber-50 text-amber-900'
-        : tone === 'success'
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-            : 'border-slate-200 bg-white text-slate-900';
-    return (
-        <div className={`rounded-xl border p-4 ${styles}`}>
-            <p className="text-xs font-medium uppercase tracking-wide opacity-70">{label}</p>
-            <p className="mt-2 text-2xl font-bold">{number.format(value)}</p>
-        </div>
-    );
-}
 
-export function BaseLoadsView() {
-    const [product, setProduct] = useState<'gmm' | 'vida' | 'aarco'>('gmm');
+export function BaseLoadsView({ allowedProducts }: { allowedProducts: ('gmm' | 'vida' | 'aarco' | 'sura')[] }) {
+    const [product, setProduct] = useState<'gmm' | 'vida' | 'aarco' | 'sura'>(allowedProducts[0]);
     const [file, setFile] = useState<File | null>(null);
     const [preview, setPreview] = useState<BaseLoadPreview | null>(null);
     const [result, setResult] = useState<BaseLoadApplyResult | null>(null);
@@ -57,7 +46,7 @@ export function BaseLoadsView() {
 
     useEffect(() => { void refreshLatestLoads(); }, []);
 
-    function selectProduct(nextProduct: 'gmm' | 'vida' | 'aarco') {
+    function selectProduct(nextProduct: 'gmm' | 'vida' | 'aarco' | 'sura') {
         setProduct(nextProduct);
         setFile(null);
         setPreview(null);
@@ -125,8 +114,8 @@ export function BaseLoadsView() {
                 <p className="mt-2 text-blue-100">Actualiza fuentes canónicas con conciliación, deduplicación y respaldo.</p>
             </div>
 
-            <div className="inline-flex rounded-xl bg-white/15 p-1" role="tablist" aria-label="Producto MetLife">
-                {(['gmm', 'vida', 'aarco'] as const).map((option) => (
+            <div className="inline-flex flex-wrap rounded-xl bg-white/15 p-1" role="tablist" aria-label="Fuente del reporte">
+                {allowedProducts.map((option) => (
                     <button
                         key={option}
                         type="button"
@@ -136,11 +125,12 @@ export function BaseLoadsView() {
                         onClick={() => selectProduct(option)}
                         className={`rounded-lg px-5 py-2 font-semibold transition ${product === option ? 'bg-white text-blue-800 shadow' : 'text-white hover:bg-white/10'}`}
                     >
-                        {option === 'aarco' ? 'AARCO & AXA' : option === 'gmm' ? 'MetLife GMM' : 'MetLife Vida'}
+                        {option === 'sura' ? 'SURA' : option === 'aarco' ? 'AARCO & AXA' : option === 'gmm' ? 'MetLife GMM' : 'MetLife Vida'}
                     </button>
                 ))}
             </div>
 
+            {product === 'sura' ? <SuraEmissionUpload /> : <>
             <section className="rounded-2xl bg-white p-6 shadow-xl">
                 <div className="flex items-start gap-4">
                     <div className="rounded-xl bg-blue-100 p-3 text-blue-700"><FileSpreadsheet className="h-7 w-7" /></div>
@@ -266,6 +256,7 @@ export function BaseLoadsView() {
                     </div>
                 </section>
             )}
+            </>}
             </div>
         </div>
     );

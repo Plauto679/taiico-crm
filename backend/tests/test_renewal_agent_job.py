@@ -636,6 +636,7 @@ class RenewalAgentJobTests(unittest.TestCase):
             "Enviada al cliente",
             "Enviado Automáticamente",
             "Enviado al agente",
+            "Enviado al prospectador",
             "Revision Manual Necesaria",
             "Enviado",
         ):

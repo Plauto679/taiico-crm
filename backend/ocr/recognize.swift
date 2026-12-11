@@ -5,7 +5,7 @@ import PDFKit
 import AppKit
 import ImageIO
 
-struct Line: Codable { let text: String; let confidence: Float }
+struct Line: Codable { let text: String; let confidence: Float; let x: Double; let y: Double; let width: Double; let height: Double }
 struct Page: Codable { let page: Int; let text: String; let method: String; let lines: [Line] }
 struct Output: Codable { let pages: [Page] }
 enum Failure: Error { case invalidInput }
@@ -17,7 +17,8 @@ func recognize(_ image: CGImage, page: Int) throws -> Page {
     try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
     let lines = (request.results ?? []).compactMap { observation -> Line? in
         guard let value = observation.topCandidates(1).first else { return nil }
-        return Line(text: value.string, confidence: value.confidence)
+        let box = observation.boundingBox
+        return Line(text: value.string, confidence: value.confidence, x: Double(box.minX), y: Double(1 - box.maxY), width: Double(box.width), height: Double(box.height))
     }
     return Page(page: page, text: lines.map { $0.text }.joined(separator: "\n"), method: "ocr", lines: lines)
 }

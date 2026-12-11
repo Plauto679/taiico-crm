@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from config import METLIFE_PATHS
 from parsers.metlife_gmm_renovaciones import parse_metlife_gmm_renewal_workbook
 from parsers.metlife_vida_renovaciones import parse_metlife_vida_renewal_workbook
-from services.auth import AccessProfile
+from services.auth import AccessProfile, PROMOTORIAS
 from services.metlife_agent_directory import load_agent_directory, normalize_agent_match_key
 
 
@@ -81,13 +81,31 @@ def require_agent_key_access(profile: AccessProfile, value: object) -> None:
 
 
 def profile_allows_insurer(profile: AccessProfile, insurer: object) -> bool:
-    if not profile.is_agent:
+    # Module operation permission never grants access to every insurer.
+    if profile.is_central_admin and not profile.aseguradoras:
         return True
-    allowed = {value.upper() for value in profile.aseguradoras}
-    value = str(insurer or "").strip().upper().replace(" & ", "_")
-    if value in {"AARCO_AXA", "AXA_AARCO"}:
-        return bool(allowed.intersection({"AARCO", "AXA"}))
-    return value in allowed
+
+    def normalize(value: object) -> str:
+        value = str(value or "").strip().upper().replace(" & ", "_")
+        if value in {"AARCO", "AXA", "AARCO_AXA", "AXA_AARCO"}:
+            return "AARCO_AXA"
+        if value in {"PROMOTORIA SURA", "PROMOTORÍA SURA"}:
+            return "SURA"
+        return value
+
+    # Legacy promotoria administrators were assigned through Promotoria only.
+    # Those catalog entries belong to MetLife; an explicit insurer list always
+    # takes precedence (including AARCO users assigned to TAIICO).
+    if not profile.aseguradoras and profile.is_admin:
+        return normalize(insurer) == "METLIFE" and bool(set(profile.promotorias).intersection(PROMOTORIAS))
+
+    allowed = {normalize(value) for value in profile.aseguradoras}
+    return bool(normalize(insurer)) and normalize(insurer) in allowed
+
+
+def require_insurer_access(profile: AccessProfile, insurer: object) -> None:
+    if not profile_allows_insurer(profile, insurer):
+        raise HTTPException(403, "La aseguradora no está asignada a tu usuario")
 
 
 def _source_signature() -> tuple[tuple[str, int, int], ...]:

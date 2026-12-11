@@ -83,6 +83,8 @@ def get_payment_evidence_for_insurer(
     db = SessionLocal()
     try:
         query = db.query(PaymentEvidenceRecord).filter(PaymentEvidenceRecord.insurer_id == insurer_id)
+        if profile and not profile_allows_insurer(profile, insurer_id):
+            return []
         if profile and profile.is_agent:
             allowed = profile_policy_numbers(profile) or frozenset()
             if not profile_allows_insurer(profile, insurer_id) or not allowed:
@@ -113,6 +115,8 @@ def get_payment_evidence_summary_for_insurer(
     db = SessionLocal()
     try:
         query = db.query(PaymentEvidenceRecord).filter(PaymentEvidenceRecord.insurer_id == insurer_id)
+        if profile and not profile_allows_insurer(profile, insurer_id):
+            return []
         if profile and profile.is_agent:
             allowed = profile_policy_numbers(profile) or frozenset()
             if not profile_allows_insurer(profile, insurer_id) or not allowed:
@@ -268,6 +272,8 @@ async def get_cobranza_vida(
         
         # Build query joining Policy and Client
         query = db.query(Payment).join(Policy).join(Client)
+        if not profile_allows_insurer(profile, insurer):
+            return []
         if profile.is_agent:
             allowed = profile_policy_numbers(profile) or frozenset()
             if not profile_allows_insurer(profile, insurer) or not allowed:
@@ -381,6 +387,8 @@ async def get_cobranza_gmm(
         results = []
         
         query = db.query(Payment).join(Policy).join(Client)
+        if not profile_allows_insurer(profile, insurer):
+            return []
         if profile.is_agent:
             allowed = profile_policy_numbers(profile) or frozenset()
             if not profile_allows_insurer(profile, insurer) or not allowed:
@@ -459,3 +467,12 @@ async def get_cobranza_gmm(
         return []
     finally:
         db.close()
+
+
+# Keep the follow-up API under the same module authorization as the collection views.
+from services.collection_follow_ups import router as follow_ups_router
+router.include_router(follow_ups_router)
+from services.collection_mail import router as collection_mail_router
+router.include_router(collection_mail_router)
+from services.collection_whatsapp import router as collection_whatsapp_router
+router.include_router(collection_whatsapp_router)

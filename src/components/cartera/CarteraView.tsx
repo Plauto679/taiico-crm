@@ -1,5 +1,6 @@
 'use client';
 
+import { SuraEmissionView } from '@/components/sura/SuraEmissionView';
 import { FormEvent, useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { CheckCircle2, Download, Loader2, Plus, Search, X } from 'lucide-react';
@@ -19,6 +20,7 @@ const emptyRecord = (insurer: string, type: string): CarteraRecordInput => ({
 });
 
 export function CarteraView({ data, insurer, type }: Props) {
+    const [suraMode, setSuraMode] = useState<'emision' | 'prospectadores'>('emision');
     const router = useRouter();
     const searchParams = useSearchParams();
     const [editing, setEditing] = useState<CarteraRecord | null>(null);
@@ -157,8 +159,10 @@ export function CarteraView({ data, insurer, type }: Props) {
                     { value: 'AARCO', label: 'AARCO' },
                 ].map((item) => <button key={item.value} disabled={isNavigationPending} onClick={() => navigate(item.value)} className={clsx('rounded-md px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-wait', insurer === item.value || pendingDestination.startsWith(item.value) ? 'bg-[#5996D1] text-white ring-2 ring-white/70' : 'text-white hover:bg-white/10')}>{item.label}</button>)}
             </div>
-            <button type="button" onClick={() => { setCreating(true); setEditing(null); setError(''); }} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 font-semibold text-white shadow hover:bg-blue-700"><Plus className="h-5 w-5" /> Nuevo registro</button>
+            {!(insurer === 'SURA' && suraMode === 'emision') && <button type="button" onClick={() => { setCreating(true); setEditing(null); setError(''); }} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 font-semibold text-white shadow hover:bg-blue-700"><Plus className="h-5 w-5" /> Nuevo registro</button>}
         </div>
+        {insurer === 'SURA' && <div className="flex gap-2 text-sm"><button className="rounded bg-white px-3 py-2" aria-pressed={suraMode === 'emision'} onClick={() => setSuraMode('emision')}>Reporte de emisión</button><button className="rounded bg-white px-3 py-2" aria-pressed={suraMode === 'prospectadores'} onClick={() => setSuraMode('prospectadores')}>Asignaciones de prospectadores</button></div>}
+        {insurer === 'SURA' && suraMode === 'emision' ? <div className="min-h-0 flex-1"><SuraEmissionView view="cartera" /></div> : <>
         <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">{insurer === 'Metlife' && ['VIDA', 'GMM'].map((item) => <button key={item} disabled={isNavigationPending} onClick={() => navigate('Metlife', item)} className={clsx('rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-wait', type === item || pendingDestination === `Metlife ${item}` ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 bg-white text-gray-700')}>{item}</button>)}
                 {isNavigationPending && <span role="status" className="ml-2 inline-flex items-center gap-2 text-sm font-semibold text-white"><Loader2 className="h-4 w-4 animate-spin" /> Cargando {pendingDestination}…</span>}
@@ -181,6 +185,7 @@ export function CarteraView({ data, insurer, type }: Props) {
         <div className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg bg-white shadow">
             <DataTable data={searchedData} columns={columns} filterMode="multi-select" pageSize={150} onProcessedDataChange={captureProcessedRows} onRowClick={setEditing} className="max-h-full min-w-full overflow-auto border-0 shadow-none" />
         </div>
+        </>}
         {record && <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-slate-950/45 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) { setEditing(null); setCreating(false); } }}>
             <form key={record.id || 'new'} onSubmit={submit} className="my-auto w-full max-w-2xl rounded-2xl bg-white shadow-2xl">
                 <div className="flex items-start justify-between border-b px-6 py-5"><div><h2 className="text-2xl font-bold text-slate-900">{editing ? 'Editar registro' : 'Nuevo registro'}</h2><p className="text-sm text-slate-500">{insurer}{type !== 'ALL' ? ` · ${type}` : ''}</p></div><button type="button" onClick={() => { setEditing(null); setCreating(false); }} className="rounded-full p-2 text-slate-400 hover:bg-slate-100"><X /></button></div>

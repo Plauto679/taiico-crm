@@ -21,6 +21,7 @@ from database import (
     Renewal,
     SessionLocal,
     User,
+    SuraPolicyClient,
 )
 from services.auth import AccessProfile
 from services.authorization import current_access_profile, require_module_access
@@ -42,6 +43,7 @@ from services.client_folders import (
     list_folder_children,
     normalize_rfc,
     valid_client_rfc,
+    client_folder_creation_lock,
 )
 from services.client_registry import build_client_registry_audit
 
@@ -67,6 +69,7 @@ class UpdateClientRequest(BaseModel):
     client: ClientModel
     client_id: Optional[str] = None
     original_nombre: Optional[str] = None
+    generate_expediente: bool = False
 
 
 class DeleteClientRequest(BaseModel):
@@ -327,6 +330,10 @@ def update_client(
         if folder_provided:
             _assert_unique_drive_folder(db, folder_id, excluding_id=db_client.id)
         previous_rfc = normalize_optional_rfc(db_client.rfc)
+        # The form may still contain the old URL when the RFC is edited.
+        # Never reattach that old identity's folder after clearing it below.
+        if previous_rfc != rfc and folder_id == db_client.drive_folder_id:
+            folder_id = None
         db_client.full_name = name
         db_client.rfc = rfc
         db_client.email = _optional_text(req.client.correo)
@@ -346,7 +353,22 @@ def update_client(
             db_client.drive_folder_url = None
             db_client.drive_folder_name = None
             db_client.drive_verified_at = None
-        db.commit()
+        if req.generate_expediente:
+            if not rfc or rfc in {'XAXX010101000', 'XEXX010101000'}:
+                raise HTTPException(422, 'Captura el RFC válido del cliente antes de generar su expediente único.')
+            from services.client_expediente import ensure_client_expediente
+            with client_folder_creation_lock(rfc):
+                _assert_unique_rfc(db, rfc, excluding_id=db_client.id)
+                try:
+                    ensure_client_expediente(db_client, build_client_folder_drive_service())
+                except HTTPException:
+                    raise
+                except Exception as exc:
+                    raise HTTPException(502, 'No fue posible verificar o crear el expediente en Drive. Reintenta para buscar la carpeta antes de crear otra.') from exc
+                _assert_unique_drive_folder(db, db_client.drive_folder_id, excluding_id=db_client.id)
+                db.commit()
+        else:
+            db.commit()
         db.refresh(db_client)
         background_tasks.add_task(sync_client_registry_mirror_best_effort)
         return {"success": True, "client": _serialize_client(db_client)}
@@ -377,6 +399,7 @@ def delete_client(
                 detail="Solo se pueden eliminar prospectos. Los clientes identificados deben conservar su historial.",
             )
         linked_records = {
+            "pólizas SURA": db.query(SuraPolicyClient).filter(SuraPolicyClient.client_id == db_client.id).count(),
             "pólizas": len(db_client.policies),
             "pagos": len(db_client.payments),
             "renovaciones": len(db_client.renewals),

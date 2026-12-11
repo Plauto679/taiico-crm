@@ -1,0 +1,17 @@
+{
+  "emissions_detail": "a[href^=\"/polizas/policyIssuances\"]:visible",
+  "period": "button:has-text(\"Periodo:\"):visible",
+  "calendar": "div[data-headlessui-state=\"open\"]:has(> .rdp-root), div[data-headlessui-state=\"open\"]:has(> div > .rdp-root)",
+  "calendar_previous": "button[aria-label=\"Mes anterior\"]",
+  "calendar_next": "button[aria-label=\"Mes siguiente\"]",
+  "calendar_month": ".rdp-month",
+  "calendar_day": "td[data-day]:not([data-outside=\"true\"]) button:not([disabled])",
+  "rows": "div.grid.bg-white.h-16:visible",
+  "policy_link": ":scope > div:nth-child(1) .cursor-pointer",
+  "start": ":scope > div:nth-child(2) .flex-col > div:nth-child(1)",
+  "end": ":scope > div:nth-child(2) .flex-col > div:nth-child(2)",
+  "contractor": ":scope > div:nth-child(4)",
+  "agent": ":scope > div:nth-child(7)",
+  "next_page": "button[data-testid=\"right\"]:visible",
+  "viewer_close": "button[aria-label=\"Cerrar\"]:visible"
+}

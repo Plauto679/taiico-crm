@@ -60,3 +60,54 @@ def test_prepared_campaign_rechecks_before_delivery(store,monkeypatch):
     with patch('services.renovaciones.smtplib.SMTP') as smtp:
         campanas.process_campaign_batch('c',['d'],'admin');smtp.assert_not_called()
     with store() as db:assert db.get(CampaignDelivery,'d').status=='excluido_comunicaciones'
+
+
+def test_whatsapp_optin_never_reenables_global_communications(store):
+    from database import AgentAction
+    agent={**AGENT,'telefono_particular':'+525512345678'}
+    c.set_preference(agent,False,'admin')
+    with store() as db:
+        db.add(AgentAction(agent_name='test',action_type='agent_contact_survey_applied',status='completed',input_payload={'agent_key':c.agent_key(agent)},output_payload={'phone':'+525512345678','has_whatsapp':True,'whatsapp_consent':True,'submitted_at':'2026-11-08T12:00:00'}));db.commit()
+    result=c.apply_preferences({'agents':[dict(agent)]})['agents'][0]
+    assert result['consentimiento_whatsapp'] is True
+    assert result['recibir_comunicaciones'] is False
+    assert result['whatsapp_habilitado'] is False
+    changed=c.apply_preferences({'agents':[{**agent,'telefono_particular':'+525500000000'}]})['agents'][0]
+    assert changed['consentimiento_whatsapp'] is None
+    assert changed['whatsapp_habilitado'] is False
+
+
+def test_contact_survey_matching_never_uses_names(store):
+    from services.agent_contact_updates import resolve_agent,recipient_key
+    from types import SimpleNamespace
+    agent={**AGENT,'promotoria':'TAIICO','row_number':3}
+    response=SimpleNamespace(recipient_key=recipient_key(agent))
+    delivery=SimpleNamespace(rfc=agent['rfc'])
+    assert resolve_agent(response,delivery,{'agents':[agent]}) is agent
+    with pytest.raises(ValueError):resolve_agent(response,delivery,{'agents':[agent,dict(agent)]})
+    with pytest.raises(ValueError):resolve_agent(response,SimpleNamespace(rfc='OTHER'),{'agents':[agent]})
+
+
+def test_contact_application_is_idempotent_and_excludes_internal_tests(store,monkeypatch):
+    from services import agent_contact_updates as updates
+    from services.campaign_surveys import CONTACT_SURVEY
+    from services.auth import AccessProfile,PROMOTORIAS
+    from database import CampaignSurveyResponse,AgentAction
+    from datetime import datetime
+    monkeypatch.setattr(updates,'SessionLocal',store)
+    agent={**AGENT,'row_number':3,'fingerprint':'f'*64,'promotoria':'TAIICO','nombres':'Test','apellido_paterno':'One','apellido_materno':'','clave_arranque':'','clave_definitiva':'','telefono_particular':'','inicio_vigencia_cedula':'','fin_vigencia_cedula':'','clasificacion_comercial':'','estatus_met':''}
+    key=updates.recipient_key(agent)
+    with store() as db:
+        db.add(Campaign(id='c',name='Contact',subject='Test',body='Test',created_by='admin'));db.flush()
+        db.add(CampaignDelivery(campaign_id='c',recipient_key=key,client_name='Test',rfc=agent['rfc'],status='enviado'))
+        for token,test in [('real',False),('test',True)]:
+            db.add(CampaignSurveyResponse(id=token,campaign_id='c',recipient_key=token if test else key,recipient_name='Test',is_test=test,questionnaire=CONTACT_SURVEY,answers={'phone':'+525512345678','has_whatsapp':'Sí','whatsapp_consent':'Sí'},expires_at=datetime(2027,1,1),submitted_at=datetime(2026,11,8)))
+        db.commit()
+    monkeypatch.setattr(updates.agentes,'load_agents_directory',lambda **kw:{'agents':[agent],'version':'v'*64})
+    profile=AccessProfile('admin','admin',tuple(PROMOTORIAS),'',(),{'agentes':'operacion','campanas':'operacion'})
+    with patch.object(updates.agentes,'update_agent',return_value={'agents':[{**agent,'telefono_particular':'+525512345678'}]}) as save:
+        assert updates.apply_response('real',profile)['status']=='applied'
+        assert updates.apply_response('real',profile)['status']=='already_applied'
+        save.assert_called_once()
+        with pytest.raises(ValueError):updates.apply_response('test',profile)
+    with store() as db:assert db.query(AgentAction).filter_by(action_type=updates.ACTION).count()==1

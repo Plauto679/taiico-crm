@@ -16,7 +16,7 @@ export const MODULE_CATALOG = [
   ['polizas', 'Pólizas', '/polizas', 'Registro central, expedientes y conciliación', ScrollText],
   ['clientes', 'Clientes', '/clientes', 'Directorio de contactos', Users],
   ['recluta', 'Recluta', '/recluta', 'Seguimiento de prospectos a agentes', UserRoundSearch],
-  ['dashboards', 'Dashboards', '/dashboards', 'Datos y métricas', BarChart3],
+  ['dashboards', 'Dashboards', '/dashboards', 'Tablero personal, semáforos y resultados', BarChart3],
   ['configuracion_mail', 'Configuración de Mail', '/configuracion-mail', 'Cuenta remitente y conexión SMTP', Mail],
   ['mails_automaticos', 'Mails automáticos', '/mails-automaticos', 'Programación y destinatarios', MailCheck],
   ['carga_bases', 'Carga de bases', '/carga-bases', 'Actualización controlada de pólizas', DatabaseZap],

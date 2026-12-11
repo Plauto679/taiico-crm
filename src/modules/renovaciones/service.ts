@@ -104,3 +104,38 @@ export async function sendRenewalAgentEmail(
         }),
     });
 }
+
+export interface RenewalMailDraft {
+    id: string;
+    target: 'client' | 'agent' | 'prospector';
+    policy_number: string;
+    client_name: string;
+    agent_name?: string;
+    prospector_options: { id: string; name: string; email: string }[];
+    prospector_id?: string | null;
+    sender: string;
+    to: string[];
+    cc: string[];
+    subject: string;
+    body: string;
+    internal_only: boolean;
+    expires_at: number;
+    attachments: { id: string; name: string; size: number; mime_type: string }[];
+}
+
+export function prepareRenewalMail(payload: {
+    insurer: string; type: string; policy_number: string; target: 'client' | 'agent' | 'prospector';
+    end_date: string; expediente?: string; contact_email?: string; sura_policy_id?: string; start_date?: string;
+}): Promise<RenewalMailDraft> {
+    return fetchFromApi('/renovaciones/mail-drafts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+}
+
+export function sendRenewalMailDraft(id: string, payload: {
+    to: string[]; cc: string[]; subject: string; body: string; attachment_ids: string[]; prospector_id?: string | null;
+}): Promise<{ message: string; actual_recipients: string[]; attachment_count: number }> {
+    return fetchFromApi(`/renovaciones/mail-drafts/${id}/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+}

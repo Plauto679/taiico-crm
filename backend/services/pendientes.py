@@ -890,10 +890,10 @@ def _inconsistency_rows(result: dict, source_label: str = "") -> list[dict]:
     return inconsistencies
 
 
-def _filter_source_for_profile(result: dict, profile: AccessProfile) -> dict:
+def scope_pending_rows(rows: list[dict], profile: AccessProfile) -> list[dict]:
     allowed_promotorias = set(profile.promotorias)
     if profile.is_central_admin:
-        rows = result["rows"]
+        return rows
     elif profile.is_agent:
         scope = resolve_agent_scope(profile)
         agent_rfc = (
@@ -902,16 +902,21 @@ def _filter_source_for_profile(result: dict, profile: AccessProfile) -> dict:
             else ""
         )
         rows = [
-            row for row in result["rows"]
+            row for row in rows
             if agent_rfc
             and clean_cell(row["summary"].get("RFC Agente", "")).upper() == agent_rfc
         ]
     else:
         rows = [
-            row for row in result["rows"]
+            row for row in rows
             if clean_cell(row["summary"].get("Promotoria", "")).upper()
             in allowed_promotorias
         ]
+    return rows
+
+
+def _filter_source_for_profile(result: dict, profile: AccessProfile) -> dict:
+    rows = scope_pending_rows(result["rows"], profile)
     filtered = {**result, "rows": rows}
     filtered["access"] = {
         "role": profile.role,

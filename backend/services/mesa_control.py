@@ -20,7 +20,7 @@ from database import MesaCase, SessionLocal
 from services.auth import AccessProfile
 from services.authorization import current_access_profile
 from services.agent_scope import profile_allows_insurer
-from services import pendientes, plauto, mesa_documents, mesa_ocr, mesa_claims, mesa_pending
+from services import pendientes, plauto, mesa_documents, mesa_ocr, mesa_claims, mesa_pending, mesa_claim_review
 from services.mesa_access import mesa_available
 
 router = APIRouter(prefix='/mesa-control', tags=['mesa-control'])
@@ -110,7 +110,7 @@ class GuideRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     document_id: str = Field(default='', max_length=36)
     field_key: str = Field(default='', max_length=40)
-    page_start: int = Field(default=1, ge=1, le=30)
+    page_start: int = Field(default=1, ge=1, le=120)
 
 
 def access(profile, *, write=False):
@@ -162,7 +162,8 @@ def missing(item):
 def serialize(item):
     return {'id': item.id, 'agent_rfc': item.agent_rfc, 'promotoria': item.promotoria,
             'status': item.status, 'revision': item.revision, 'data': item.data,
-            'documents': [{k: v for k, v in d.items() if k != 'drive_id'} for d in item.documents],
+            'documents': [{k: v for k, v in d.items() if k not in {'drive_id', 'extraction_snapshot'}} for d in item.documents],
+            'claim_assessment': mesa_claim_review.assess(item.data, item.documents, item.history),
             'history': item.history, 'requirements': requirements(item), 'missing': missing(item),
             'form_progress': mesa_documents.form_progress(item.data),
             'review_checks': mesa_claims.review_checks(item.data) if mesa_claims.is_claim(item.data) else {},
@@ -408,7 +409,7 @@ async def upload_document(case_id: str, revision: int = Form(...), kind: str = F
 
 
 @router.get('/cases/{case_id}/documents/{document_id}')
-def download_document(case_id: str, document_id: str, profile: AccessProfile = Depends(current_access_profile)):
+def download_document(case_id: str, document_id: str, preview: bool = False, profile: AccessProfile = Depends(current_access_profile)):
     with SessionLocal() as db:
         item = find_case(db, case_id, profile)
         doc = next((d for d in item.documents if d['id'] == document_id), None)
@@ -420,8 +421,17 @@ def download_document(case_id: str, document_id: str, profile: AccessProfile = D
         except Exception:
             raise HTTPException(502, 'No se pudo descargar el documento.') from None
         from urllib.parse import quote
-        return Response(content, media_type='application/octet-stream', headers={
-            'Content-Disposition': "attachment; filename*=UTF-8''" + quote(doc['name'], safe=''),
+        media_type = 'application/octet-stream'
+        disposition = 'attachment'
+        if preview:
+            if hashlib.sha256(content).hexdigest() != doc['sha256']:
+                raise HTTPException(409, 'El documento cambió. Registra su nueva versión antes de revisarlo.')
+            for signature, mime in ((b'%PDF-', 'application/pdf'), (b'\x89PNG\r\n\x1a\n', 'image/png'), (b'\xff\xd8\xff', 'image/jpeg')):
+                if content.startswith(signature):
+                    media_type, disposition = mime, 'inline'
+                    break
+        return Response(content, media_type=media_type, headers={
+            'Content-Disposition': disposition + "; filename*=UTF-8''" + quote(doc['name'], safe=''),
             'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
 
@@ -443,7 +453,8 @@ def guide(case_id: str, request: GuideRequest, profile: AccessProfile = Depends(
         if request.document_id:
             doc, content = read_case_document(item, request.document_id)
             reading = mesa_documents.extract_candidates(content)
-            selected_pages = reading['pages'][request.page_start-1:request.page_start+4]
+            selected_pages = [{**p, 'text': p['text'][:6000], 'partial': p['partial'] or len(p['text']) > 6000}
+                              for p in reading['pages'][request.page_start-1:request.page_start+4]]
             if not selected_pages:
                 raise HTTPException(422, 'La página seleccionada no existe en el documento.')
             selected_document = {'id': doc['id'], 'name': doc['name'], 'sha256': doc['sha256'],
@@ -543,15 +554,15 @@ class ExtractionConfirm(RevisionRequest):
     field: Literal['rfc', 'curp', 'email', 'phone', 'paternal_surname', 'maternal_surname', 'given_names']
     target: Literal['holder', 'patient'] = 'holder'
     value: str = Field(min_length=1, max_length=100)
-    page: int = Field(ge=1, le=30)
+    page: int = Field(ge=1, le=120)
 
 
 def read_case_document(item, document_id):
     doc = next((d for d in item.documents if d['id'] == document_id), None)
     if not doc:
         raise HTTPException(404, 'Documento no encontrado en este movimiento.')
-    if doc.get('size', 0) > mesa_documents.MAX_READ:
-        raise HTTPException(413, 'La extracción admite hasta 4 MB.')
+    if doc.get('size', 0) > MAX_BYTES:
+        raise HTTPException(413, 'La extracción admite hasta 25 MB.')
     try:
         content = pendientes.build_pending_drive_service().files().get_media(
             fileId=doc['drive_id'], supportsAllDrives=True).execute()
@@ -560,6 +571,22 @@ def read_case_document(item, document_id):
     if hashlib.sha256(content).hexdigest() != doc['sha256']:
         raise HTTPException(409, 'El archivo de Drive cambió fuera de Mesa. Vuelve a aportarlo para registrar su nueva versión.')
     return doc, content
+
+
+@router.get('/cases/{case_id}/documents/{document_id}/pages/{page}/image')
+def preview_document_page(case_id: str, document_id: str, page: int, sha256: str,
+                          profile: AccessProfile = Depends(current_access_profile)):
+    access(profile)
+    if not profile.is_admin or not profile.can_operate('pendientes'):
+        raise HTTPException(403, 'La revisión visual corresponde a operación.')
+    with SessionLocal() as db:
+        item = find_case(db, case_id, profile)
+        doc, content = read_case_document(item, document_id)
+        if sha256 != doc['sha256']:
+            raise HTTPException(409, 'La imagen y la extracción corresponden a versiones distintas. Vuelve a leer el documento.')
+    from services.mesa_preview import render_page
+    return Response(render_page(content, page), media_type='image/png', headers={
+        'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff'})
 
 
 @router.post('/cases/{case_id}/documents/{document_id}/extract')
@@ -572,6 +599,114 @@ def extract_document(case_id: str, document_id: str, profile: AccessProfile = De
                 'document_id': doc['id'], 'sha256': doc['sha256'], 'document_name': doc['name']}
 
 
+class EvidenceReview(RevisionRequest):
+    document_sha256: str = Field(min_length=64, max_length=64)
+    candidate_id: str = Field(min_length=64, max_length=64)
+    decision: Literal['confirmed', 'corrected', 'rejected']
+    role: Literal['contractor', 'insured', 'representative', 'agent', 'issuer', 'other']
+    person: str = Field(min_length=1, max_length=200)
+    corrected_value: str = Field(default='', max_length=200)
+    reason: str = Field(default='', max_length=1000)
+
+    @model_validator(mode='after')
+    def review_complete(self):
+        if not self.person.strip():
+            raise ValueError('Identifica la persona o entidad del dato.')
+        if self.decision != 'confirmed' and not self.reason.strip():
+            raise ValueError('Explica la corrección o descarte.')
+        if self.decision == 'corrected' and not self.corrected_value.strip():
+            raise ValueError('Indica el valor corregido.')
+        return self
+
+
+@router.post('/cases/{case_id}/documents/{document_id}/review-extraction')
+def review_extraction(case_id: str, document_id: str, request: EvidenceReview,
+                      profile: AccessProfile = Depends(current_access_profile)):
+    access(profile, write=True)
+    if not profile.is_admin:
+        raise HTTPException(403, 'La revisión documental corresponde a operación.')
+    with SessionLocal() as db:
+        item = find_case(db, case_id, profile)
+        doc, content = read_case_document(item, document_id)
+        if request.document_sha256 != doc['sha256']:
+            raise HTTPException(409, 'La revisión no corresponde a esta versión del documento.')
+        reading = mesa_documents.extract_candidates(content)
+        candidate = next((c for c in reading['candidates'] if c['id'] == request.candidate_id), None)
+        if not candidate:
+            raise HTTPException(409, 'La evidencia cambió. Vuelve a leer el documento.')
+        reserve(db, item, request.revision)
+        decision = {**request.model_dump(exclude={'revision'}), 'original': candidate,
+                    'value': request.corrected_value.strip() if request.decision == 'corrected' else candidate['value'],
+                    'actor': profile.username, 'at': datetime.utcnow().isoformat() + 'Z'}
+        item.documents = [{**d, 'extraction_snapshot': reading,
+                           'extraction_reviews': d.get('extraction_reviews', []) + [decision]}
+                          if d['id'] == document_id else d for d in item.documents]
+        reopen(item)
+        event(item, profile, 'evidence_reviewed', document_id=document_id,
+              extraction_id=reading['extraction_id'], evidence=decision,
+              comment=f"{request.decision}: {candidate['field']} · {request.role} · {request.person}")
+        db.commit()
+        return serialize(item)
+
+
+class ClaimCheckReview(RevisionRequest):
+    assessment_fingerprint: str = Field(min_length=64, max_length=64)
+    rule_id: str = Field(min_length=1, max_length=80)
+    result: Literal['reviewed', 'incomplete', 'needs_clarification', 'not_applicable', 'consider_program']
+    comment: str = Field(min_length=3, max_length=2000)
+    document_id: str = Field(default='', max_length=100)
+    page: int = Field(default=1, ge=1, le=120)
+    patient_diagnosis_documented: bool = False
+
+
+@router.post('/cases/{case_id}/claim-review')
+def review_claim_check(case_id: str, request: ClaimCheckReview,
+                       profile: AccessProfile = Depends(current_access_profile)):
+    access(profile, write=True)
+    if not profile.is_admin:
+        raise HTTPException(403, 'Esta revisión corresponde a operación.')
+    with SessionLocal() as db:
+        item = find_case(db, case_id, profile)
+        assessment = mesa_claim_review.assess(item.data, item.documents, item.history)
+        if not assessment or request.assessment_fingerprint != assessment['fingerprint']:
+            raise HTTPException(409, 'El expediente cambió. Revisa la evaluación actual.')
+        rule = next((r for r in assessment['rules'] if r['id'] == request.rule_id), None)
+        program = request.rule_id == 'case_management'
+        if not rule and not program:
+            raise HTTPException(422, 'Regla no disponible para este trámite.')
+        if not request.comment.strip():
+            raise HTTPException(422, 'Explica tu revisión.')
+        if request.result == 'consider_program' and (not program or not request.patient_diagnosis_documented):
+            raise HTTPException(422, 'Confirma diagnóstico documentado del paciente; no antecedentes ni sospechas.')
+        if program and request.result == 'reviewed':
+            raise HTTPException(422, 'Registra si procede considerar el programa, no su aceptación.')
+        if rule and request.result == 'reviewed' and rule['applies'] is not True:
+            raise HTTPException(422, 'Resuelve primero las condiciones del requisito.')
+        if request.result in {'reviewed', 'consider_program'} and not request.document_id:
+            raise HTTPException(422, 'Selecciona evidencia documental.')
+        evidence = None
+        if request.document_id:
+            doc, content = read_case_document(item, request.document_id)
+            from pypdf import PdfReader
+            try:
+                count = len(PdfReader(io.BytesIO(content)).pages) if content.startswith(b'%PDF-') else 1
+            except Exception:
+                raise HTTPException(422, 'No se pudo comprobar la página del documento.') from None
+            if request.page > count:
+                raise HTTPException(422, 'La página indicada no existe.')
+            evidence = {'document_id':doc['id'],'sha256':doc['sha256'],'page':request.page}
+        reserve(db, item, request.revision)
+        reopen(item)
+        event(item, profile, 'claim_check_reviewed', rule_id=request.rule_id,
+              assessment_fingerprint=assessment['fingerprint'], source_version=assessment['version'],
+              source_url=assessment['case_management']['source_url'] if program else rule['source_url'],
+              source_sha256=mesa_claim_review.SOURCE_RECORDS[mesa_claim_review.CM_URL]['html_sha256'] if program else rule['source_sha256'],
+              result=request.result, comment=request.comment.strip(), evidence=evidence,
+              patient_diagnosis_documented=request.patient_diagnosis_documented if program else False)
+        db.commit()
+        return serialize(item)
+
+
 @router.post('/cases/{case_id}/documents/{document_id}/confirm-extraction')
 def confirm_extraction(case_id: str, document_id: str, request: ExtractionConfirm,
                        profile: AccessProfile = Depends(current_access_profile)):
@@ -581,7 +716,7 @@ def confirm_extraction(case_id: str, document_id: str, request: ExtractionConfir
         doc, content = read_case_document(item, document_id)
         candidates = mesa_documents.extract_candidates(content)['candidates']
         evidence = next((c for c in candidates if c['field'] == request.field and c['value'] == request.value and c['page'] == request.page), None)
-        if not evidence:
+        if not evidence or not evidence.get('can_apply_to_case', True):
             raise HTTPException(422, 'El valor no coincide con la evidencia extraída del documento.')
         target_field = request.field
         if request.target == 'patient':

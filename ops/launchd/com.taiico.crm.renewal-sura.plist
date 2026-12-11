@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>/Users/albertoalfaromendoza</string>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+		<key>PYTHONUNBUFFERED</key>
+		<string>1</string>
+	</dict>
+	<key>Label</key>
+	<string>com.taiico.crm.renewal-sura</string>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/albertoalfaromendoza/Desktop/Taiico Antigravity AI OS/Taiico Local - Antigravity CRM/taiico-crm/.venv/bin/python</string>
+		<string>/Users/albertoalfaromendoza/Desktop/Taiico Antigravity AI OS/Taiico Local - Antigravity CRM/taiico-crm/backend/jobs/run_sura_production.py</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>/Users/albertoalfaromendoza/Desktop/Taiico Antigravity AI OS/Taiico Local - Antigravity CRM/taiico-crm/.runtime/logs/renewal-sura-error.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/albertoalfaromendoza/Desktop/Taiico Antigravity AI OS/Taiico Local - Antigravity CRM/taiico-crm/.runtime/logs/renewal-sura.log</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>15</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
+	<key>WorkingDirectory</key>
+	<string>/Users/albertoalfaromendoza/Desktop/Taiico Antigravity AI OS/Taiico Local - Antigravity CRM/taiico-crm</string>
+</dict>
+</plist>

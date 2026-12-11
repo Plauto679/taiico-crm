@@ -13,6 +13,7 @@ export interface Column<T> {
     className?: string;
     enableSorting?: boolean;
     enableFiltering?: boolean;
+    filterChoices?: readonly string[];
 }
 
 interface DataTableProps<T> {
@@ -24,6 +25,7 @@ interface DataTableProps<T> {
     onMultiFiltersChange?: (filters: Record<string, string[]>) => void;
     filterMode?: 'text' | 'multi-select';
     pageSize?: number;
+    contextualFilterOptions?: boolean;
 }
 
 type SortDirection = 'asc' | 'desc' | null;
@@ -58,7 +60,7 @@ function multiSelectLabel(value: string): string {
     return value === EMPTY_FILTER_VALUE ? EMPTY_FILTER_LABEL : value;
 }
 
-export function DataTable<T>({ data, columns, className, onRowClick, onProcessedDataChange, onMultiFiltersChange, filterMode = 'text', pageSize }: DataTableProps<T>) {
+export function DataTable<T>({ data, columns, className, onRowClick, onProcessedDataChange, onMultiFiltersChange, filterMode = 'text', pageSize, contextualFilterOptions = false }: DataTableProps<T>) {
     const [sortConfig, setSortConfig] = useState<SortConfig<T>>({ key: null, direction: null });
     const [filters, setFilters] = useState<Record<string, string>>({});
     const [multiFilters, setMultiFilters] = useState<Record<string, string[]>>({});
@@ -81,14 +83,27 @@ export function DataTable<T>({ data, columns, className, onRowClick, onProcessed
     };
 
     const filterOptions = useMemo(() => Object.fromEntries(columns.filter((column) => column.enableFiltering !== false).map((column) => {
-        const values = Array.from(new Set(data.map((row) => multiSelectValue(columnValue(column, row)))));
+        const key = columnKey(column);
+        const availableRows = contextualFilterOptions ? data.filter((row) =>
+            columns.every((other) => {
+                const otherKey = columnKey(other);
+                const selected = multiFilters[otherKey];
+                return otherKey === key || !selected?.length
+                    || selected.includes(multiSelectValue(columnValue(other, row)));
+            })
+        ) : data;
+        // Preserve selected options so users can always remove a filter.
+        const values = Array.from(new Set([
+            ...availableRows.map((row) => multiSelectValue(columnValue(column, row))),
+            ...(contextualFilterOptions ? (multiFilters[key] || []) : (column.filterChoices || []).map(multiSelectValue)),
+        ]));
         values.sort((left, right) => {
             if (left === EMPTY_FILTER_VALUE) return -1;
             if (right === EMPTY_FILTER_VALUE) return 1;
             return left.localeCompare(right, 'es-MX', { numeric: true, sensitivity: 'base' });
         });
         return [columnKey(column), values];
-    })), [columns, data]);
+    })), [columns, data, multiFilters, contextualFilterOptions]);
 
     const toggleMultiFilter = (key: string, value: string) => {
         setPagination({ page: 1, data });

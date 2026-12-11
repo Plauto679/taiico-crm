@@ -1,22 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { X, Mail } from 'lucide-react';
-import { sendRenewalAgentEmail, sendRenewalEmail } from '@/modules/renovaciones/service';
-import { searchClient } from '@/modules/clientes/service';
+import { prepareRenewalMail, RenewalMailDraft } from '@/modules/renovaciones/service';
+import { RenewalFolderModal } from './RenewalFolderModal';
+import { RenewalMailComposer } from './RenewalMailComposer';
 
-const RENEWAL_STATUS_OPTIONS = [
-    'Renovado Automático',
-    'Renovada Manual',
-    'Enviada Manual',
-    'Enviado Automáticamente',
-    'Enviado al agente',
-    'Revision Manual Necesaria',
-] as const;
+import { RENEWAL_STATUS_OPTIONS } from '@/lib/renewal-statuses';
 
 interface EditStatusModalProps {
     isOpen: boolean;
     onClose: () => void;
     onSave: (newStatus: string | null, expediente: string | null, email: string | null) => Promise<void>;
-    onEmailSent: () => Promise<void>;
+    onFolderLinked: (url: string) => void;
+    onEmailSent: (status: 'Enviada Manual' | 'Enviado al agente' | 'Enviado al prospectador') => Promise<void>;
     currentStatus?: string | null;
     currentExpediente?: string | null;
     currentEmail?: string | null;
@@ -25,6 +20,9 @@ interface EditStatusModalProps {
     type: string;
     clientName: string;
     endDate: string;
+    prepareMailDraft?: (target: 'client' | 'agent' | 'prospector', email: string) => Promise<RenewalMailDraft>;
+    documentReadOnly?: boolean;
+    readOnly?: boolean;
 }
 
 export const EditStatusModal = (props: EditStatusModalProps) => {
@@ -33,10 +31,10 @@ export const EditStatusModal = (props: EditStatusModalProps) => {
 };
 
 const EditStatusModalContent = ({
-    isOpen,
     onClose,
     onSave,
     onEmailSent,
+    onFolderLinked,
     currentStatus,
     currentExpediente,
     currentEmail,
@@ -44,24 +42,19 @@ const EditStatusModalContent = ({
     insurer,
     type,
     clientName,
-    endDate
+    endDate,
+    prepareMailDraft,
+    documentReadOnly = false,
+    readOnly = false
 }: EditStatusModalProps) => {
     const [status, setStatus] = useState<string | null>(currentStatus || null);
     const [expediente, setExpediente] = useState<string>(currentExpediente || '');
     const [email, setEmail] = useState<string>(currentEmail || '');
-    const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
-    const [sendingTarget, setSendingTarget] = useState<'client' | 'agent' | null>(null);
+    const [sendingTarget, setSendingTarget] = useState<'client' | 'agent' | 'prospector' | null>(null);
     const [isSaving, setIsSaving] = useState(false);
-
-    useEffect(() => {
-        if (isOpen && clientName) {
-            searchClient(clientName).then(res => {
-                if (res && res.email) {
-                    setRegisteredEmail(res.email);
-                }
-            }).catch(err => console.error("Error searching client:", err));
-        }
-    }, [isOpen, clientName]);
+    const [draft, setDraft] = useState<RenewalMailDraft | null>(null);
+    const [mailError, setMailError] = useState('');
+    const [folderOpen, setFolderOpen] = useState(false);
 
     const handleSave = async () => {
         setIsSaving(true);
@@ -77,79 +70,32 @@ const EditStatusModalContent = ({
         }
     };
 
-    const handleSendEmail = async () => {
-        // Determine effective email
-        const effectiveEmail = email ? email : registeredEmail;
-
-        let confirmMsg = "";
-
-        if (effectiveEmail) {
-            confirmMsg = `¿Enviar correo de renovación a ${clientName} (${effectiveEmail})?`;
-        } else {
-            confirmMsg = `Ningún correo registrado, Favor de agregarl el Email en el registro agregarlo en la base de clientes.`;
-            // User requested this text specifically. It serves as a warning.
-            // Should we allow proceed?
-            // Since backend will fail, maybe just show alert?
-            // But user wording "Instead of writing... you can put..." implies replacement of the question.
-            // If we assume it's a blocking alert:
-            alert(confirmMsg);
-            return;
-        }
-
-        if (!confirm(confirmMsg)) return;
-
-        setSendingTarget('client');
+    const prepareMail = async (target: 'client' | 'agent' | 'prospector') => {
+        if (sendingTarget || isSaving) return;
+        setSendingTarget(target); setMailError('');
         try {
-            await sendRenewalEmail(
-                insurer,
-                type,
-                policyNumber,
-                clientName,
-                endDate,
-                expediente
-            );
-            await onEmailSent();
-            alert('Correo enviado exitosamente.');
-            onClose();
-        } catch (error: unknown) {
-            console.error('Failed to send email', error);
-            const detail = error instanceof Error ? error.message : 'Desconocido';
-            alert('Error al enviar correo: ' + detail);
-        } finally {
-            setSendingTarget(null);
-        }
+            setDraft(prepareMailDraft ? await prepareMailDraft(target, email) : await prepareRenewalMail({
+                insurer, type, policy_number: String(policyNumber), target,
+                end_date: endDate, expediente,
+                ...(target === 'client' && email.trim() ? { contact_email: email.trim() } : {}),
+            }));
+        } catch (error) {
+            setMailError(error instanceof Error ? error.message : 'No se pudo preparar el correo.');
+        } finally { setSendingTarget(null); }
     };
-
-    const handleSendAgentEmail = async () => {
-        if (!confirm('¿Enviar esta renovación exclusivamente al agente de la póliza?')) return;
-        setSendingTarget('agent');
-        try {
-            const response = await sendRenewalAgentEmail(
-                insurer,
-                type,
-                policyNumber,
-                clientName,
-                endDate,
-                expediente
-            );
-            await onEmailSent();
-            alert(`Correo enviado a ${response.agent_name || 'el agente'} (${response.actual_recipients?.[0] || 'correo registrado'}).`);
-            onClose();
-        } catch (error: unknown) {
-            console.error('Failed to send renewal to agent', error);
-            const detail = error instanceof Error ? error.message : 'Desconocido';
-            alert('Error al enviar al agente: ' + detail);
-        } finally {
-            setSendingTarget(null);
-        }
-    };
+    const handleSendEmail = () => prepareMail('client');
+    const handleSendAgentEmail = () => prepareMail('agent');
 
     const isSending = sendingTarget !== null;
     const canSendToAgent = insurer.toLowerCase() === 'metlife' && type.toUpperCase() === 'GMM';
 
+    if (folderOpen) return <RenewalFolderModal target={{ insurer, type, policy_number: String(policyNumber), end_date: endDate }} onClose={() => setFolderOpen(false)} onLinked={url => { setExpediente(url); onFolderLinked(url); }} />;
+
+    if (draft) return <RenewalMailComposer draft={draft} onBack={() => setDraft(null)} onSent={async () => { await onEmailSent(draft.target === 'agent' ? 'Enviado al agente' : draft.target === 'prospector' ? 'Enviado al prospectador' : 'Enviada Manual'); onClose(); }} />;
+
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4">
-            <div className="max-h-[calc(100dvh-1rem)] w-full max-w-md overflow-y-auto rounded-lg bg-white p-4 shadow-xl sm:p-6">
+            <div role="dialog" aria-modal="true" aria-label="Actualizar Póliza" className="max-h-[calc(100dvh-1rem)] w-full max-w-md overflow-y-auto rounded-lg bg-white p-4 shadow-xl sm:p-6">
                 <div className="flex justify-between items-center mb-4">
                     <h3 className="text-lg font-medium text-gray-900">
                         Actualizar Póliza
@@ -176,6 +122,7 @@ const EditStatusModalContent = ({
                         </label>
                         <select
                             id="status"
+                            disabled={readOnly || isSaving || isSending}
                             value={status || ''}
                             onChange={(e) => setStatus(e.target.value || null)}
                             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 text-gray-900"
@@ -193,54 +140,61 @@ const EditStatusModalContent = ({
                     </div>
 
                     <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Link Expediente</label>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">{documentReadOnly ? 'Documentación' : 'Link Expediente'}</label>
                         <input
                             type="text"
+                            readOnly={documentReadOnly || readOnly}
                             value={expediente}
                             onChange={(e) => setExpediente(e.target.value)}
                             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 text-gray-900"
                             placeholder="Link o ruta a la carpeta"
                         />
+                        {!documentReadOnly && !readOnly && <button type="button" disabled={isSending || isSaving} onClick={() => setFolderOpen(true)} className="mt-2 text-sm font-semibold text-blue-700 underline">Crear expediente de renovación / agregar archivos</button>}
                     </div>
 
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Email de Contacto</label>
                         <input
                             type="email"
+                            disabled={readOnly || isSaving || isSending}
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 text-gray-900"
-                            placeholder={registeredEmail || "ejemplo@correo.com"}
+                            placeholder="ejemplo@correo.com"
                         />
-                        {registeredEmail && !email && (
-                            <p className="text-xs text-green-600 mt-1">
-                                Correo registrado: {registeredEmail}
-                            </p>
-                        )}
                     </div>
                 </div>
 
                 <div className="mt-6 flex flex-col gap-3">
-                    <div className="flex flex-wrap gap-3">
+                    {mailError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{mailError}</p>}
+                    {!readOnly && <div className="flex flex-wrap gap-3">
                         <button
                             onClick={handleSendEmail}
-                            disabled={isSending}
+                            disabled={isSending || isSaving}
                             className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-green-600 border border-transparent rounded-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 disabled:opacity-50"
                         >
                             <Mail className="h-4 w-4 mr-2" />
-                            {sendingTarget === 'client' ? 'Enviando...' : 'Enviar al cliente'}
+                            {sendingTarget === 'client' ? 'Preparando…' : 'Enviar al cliente'}
+                        </button>
+                        <button
+                            onClick={() => prepareMail('prospector')}
+                            disabled={isSending || isSaving}
+                            className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
+                        >
+                            <Mail className="h-4 w-4 mr-2" />
+                            {sendingTarget === 'prospector' ? 'Preparando…' : 'Enviar al prospectador'}
                         </button>
                         {canSendToAgent && (
                             <button
                                 onClick={handleSendAgentEmail}
-                                disabled={isSending}
+                                disabled={isSending || isSaving}
                                 className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50"
                             >
                                 <Mail className="h-4 w-4 mr-2" />
-                                {sendingTarget === 'agent' ? 'Enviando...' : 'Enviar al agente'}
+                                {sendingTarget === 'agent' ? 'Preparando…' : 'Enviar al agente'}
                             </button>
                         )}
-                    </div>
+                    </div>}
 
                     <div className="grid grid-cols-2 gap-3 sm:flex sm:justify-end sm:space-x-3">
                         <button
@@ -250,13 +204,13 @@ const EditStatusModalContent = ({
                         >
                             Cancelar
                         </button>
-                        <button
+                        {!readOnly && <button
                             onClick={handleSave}
                             disabled={isSending || isSaving}
                             className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-blue-600 border border-transparent rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50"
                         >
                             {isSaving ? 'Guardando...' : 'Guardar'}
-                        </button>
+                        </button>}
                     </div>
                 </div>
             </div>

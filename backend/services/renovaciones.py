@@ -1,7 +1,7 @@
 from __future__ import annotations
 from services.renewal_documents import UnsafeRenewalDocuments
 
-from fastapi import APIRouter, HTTPException, Query, Body, Depends
+from fastapi import APIRouter, HTTPException, Query, Body, Depends, Request
 from starlette.concurrency import run_in_threadpool
 from typing import List, Optional, Union
 from datetime import datetime, timedelta
@@ -35,7 +35,7 @@ from parsers.metlife_vida_renovaciones import PARSER_VERSION as METLIFE_VIDA_REN
 from parsers.metlife_vida_renovaciones import parse_metlife_vida_renewal_workbook
 from adapters.metlife_gmm_portal import MetLifeGmmPortalAdapter, MetLifeGmmPortalTask, result_to_dict, stable_chrome_profile_dir
 from services.automatic_mails import automation_config
-from services.mail_configuration import smtp_settings_for_email_address, smtp_ssl_context
+from services.mail_configuration import smtp_settings_for_email_address, smtp_settings_for, smtp_ssl_context
 from services.metlife_agent_directory import (
     AgentContactResolutionError,
     normalize_agent_match_key,
@@ -54,11 +54,18 @@ from services.authorization import (
 from services.agent_scope import (
     profile_allows_agent_key,
     profile_allows_insurer,
+    require_insurer_access,
     require_agent_key_access,
 )
 from drive.client import build_drive_service
 
-router = APIRouter(prefix="/renovaciones", tags=["renovaciones"])
+def require_renewal_source_access(request: Request, profile: AccessProfile = Depends(current_access_profile)):
+    path = request.url.path.removeprefix("/renovaciones/")
+    if path.startswith(("metlife/", "retrieval-")):
+        require_insurer_access(profile, "METLIFE")
+
+
+router = APIRouter(prefix="/renovaciones", tags=["renovaciones"], dependencies=[Depends(require_renewal_source_access)])
 
 DEFAULT_RENEWAL_SENDER_ADDRESS = "clientes@taiico.com"
 MANUAL_RENEWAL_EMAIL_STATUS = "Enviada Manual"
@@ -69,7 +76,12 @@ RENEWAL_STATUS_OPTIONS = {
     MANUAL_RENEWAL_EMAIL_STATUS,
     "Enviado Automáticamente",
     AGENT_RENEWAL_EMAIL_STATUS,
+    "Enviado al prospectador",
     "Revision Manual Necesaria",
+    "En espera de expediente único del cliente",
+    "Documentación de renovación recibida",
+    "Cancelada",
+    "Cliente no tomará renovacion",
 }
 
 
@@ -82,6 +94,21 @@ def renewal_smtp_settings() -> dict:
             f"renovaciones {sender_address}."
         )
     return settings
+
+def manual_renewal_smtp_settings(username: str) -> dict:
+    settings = smtp_settings_for(username)
+    if settings:
+        return settings
+    settings = smtp_settings_for_email_address(DEFAULT_RENEWAL_SENDER_ADDRESS)
+    if not settings:
+        raise HTTPException(
+            422,
+            'No tienes correo personal configurado y la cuenta predeterminada '
+            f'{DEFAULT_RENEWAL_SENDER_ADDRESS} no tiene configuración SMTP. '
+            'Configura una de estas cuentas en Configuración de Mail antes de enviar.',
+        )
+    return {**settings, 'sender_source': 'default_configuration'}
+
 
 DRIVE_FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 DRIVE_SHORTCUT_MIME_TYPE = "application/vnd.google-apps.shortcut"
@@ -136,13 +163,19 @@ def normalize_name(value: str) -> str:
     return " ".join(str(value).strip().upper().split())
 
 
-def scope_renewal_rows(rows: list[dict], profile: AccessProfile) -> list[dict]:
+def scope_renewal_rows(rows: list[dict], profile: AccessProfile, insurer: str = "METLIFE") -> list[dict]:
+    rows = [row for row in rows if profile_allows_insurer(
+        profile, row.get("ASEGURADORA") or row.get("insurer") or insurer,
+    )]
+    # AARCO is a shared source, not a MetLife agent promotoria.
+    if not profile.is_agent and str(insurer).upper() in {"AARCO", "AXA", "AARCO_AXA"}:
+        return rows
     if profile.is_agent:
         return [
             row for row in rows
             if profile_allows_insurer(
                 profile,
-                row.get("ASEGURADORA") or row.get("insurer") or "METLIFE",
+                row.get("ASEGURADORA") or row.get("insurer") or insurer,
             )
             and profile_allows_agent_key(
                 profile,
@@ -176,6 +209,9 @@ def metlife_policy_agent_key(policy: Policy, renewal_type: str) -> str:
 
 
 def require_renewal_policy_access(profile: AccessProfile, policy: Policy, renewal_type: str) -> None:
+    require_insurer_access(profile, policy.insurer_id)
+    if str(policy.insurer_id).lower() in {"aarco", "axa"} and not profile.is_agent:
+        return
     require_promotoria_access(profile, metlife_policy_promotoria(policy, renewal_type))
     if profile.is_agent:
         if not profile_allows_insurer(profile, "METLIFE"):
@@ -840,7 +876,8 @@ def build_metlife_gmm_renewal_email_body(
         f"de Gastos Médicos Mayores MetLife para el periodo {period_start} - {period_end}.\n\n"
         "Adjuntamos:\n"
         "- CFDIs y avisos de la renovación.\n"
-        "- Documentos de la póliza.\n\n"
+        "- Documentos de la póliza.\n"
+        "- Manual: Cómo pagar tu póliza de Gastos Médicos Mayores en MetLife.\n\n"
         f"Póliza de referencia: {policy_number}\n\n"
         "Saludos,\nTAIICO"
     )
@@ -1618,6 +1655,13 @@ async def get_upcoming_renewals(
     type: str = Query("ALL", description="Policy type: ALL, VIDA, GMM"),
     profile: AccessProfile = Depends(current_access_profile),
 ):
+    return await run_in_threadpool(load_upcoming_renewals, start_date, end_date, days, insurer, type, profile)
+
+
+def load_upcoming_renewals(start_date, end_date, days, insurer, type, profile, *, strict=False):
+    """Read service shared by the HTTP endpoint and assistant capabilities."""
+    if isinstance(profile, AccessProfile) and not profile_allows_insurer(profile, insurer):
+        return []
     db = SessionLocal()
     try:
         results = []
@@ -1626,12 +1670,12 @@ async def get_upcoming_renewals(
         vida_agents: dict[tuple[str, str], dict[str, str]] = {}
         promoterias: dict[str, str] = {}
         if insurer.lower() == "metlife" and type.upper() in {"ALL", "GMM"}:
-            gmm_agents = await run_in_threadpool(metlife_gmm_agents)
-            portal_checks = await run_in_threadpool(portal_collection_index)
+            gmm_agents = metlife_gmm_agents()
+            portal_checks = portal_collection_index()
         if insurer.lower() == "metlife" and type.upper() in {"ALL", "VIDA"}:
-            vida_agents = await run_in_threadpool(metlife_vida_agents)
+            vida_agents = metlife_vida_agents()
         if insurer.lower() == "metlife":
-            promoterias = await run_in_threadpool(promotoria_by_agent_key)
+            promoterias = promotoria_by_agent_key()
         
         # Build base date range
         today = datetime.now().date()
@@ -1763,10 +1807,12 @@ async def get_upcoming_renewals(
                     
         elif insurer.upper() in ["AARCO_AXA", "AARCO"]:
             from services.aarco_base_loads import renewal_rows
-            results = await run_in_threadpool(renewal_rows, sd, ed)
+            results = renewal_rows(sd, ed)
 
-        return scope_renewal_rows(results, profile) if isinstance(profile, AccessProfile) else results
+        return scope_renewal_rows(results, profile, insurer) if isinstance(profile, AccessProfile) else results
     except Exception as e:
+        if strict:
+            raise HTTPException(502, "No se pudo consultar la fuente de renovaciones; no equivale a ausencia de registros.") from None
         print(f"Error fetching upcoming renewals: {e}")
         return []
     finally:
@@ -1925,11 +1971,11 @@ async def send_renewal_email_endpoint(
                 body += f"\n\nLink al expediente: {exp_path}"
                 
         if insurer.lower() == "metlife" and type.upper() == "GMM":
-            from services.renewal_documents import customer_renewal_attachments
-            attachments = customer_renewal_attachments(attachments)
+            from services.renewal_documents import metlife_gmm_email_attachments
+            attachments = metlife_gmm_email_attachments(attachments)
         # Send Email
         recipients = renewal_email_recipients(recipient_email)
-        renewal_settings = renewal_smtp_settings()
+        renewal_settings = manual_renewal_smtp_settings(username)
         send_email_smtp(subject, body, recipients, attachments, settings=renewal_settings)
         
         # Update database status
@@ -1952,7 +1998,7 @@ async def send_renewal_email_endpoint(
             "intended_client_email": recipient_email,
             "internal_only": os.getenv("RENEWAL_EMAIL_INTERNAL_ONLY", "true").lower() in {"1", "true", "yes"},
             "sender_address": renewal_settings["sender"],
-            "sender_source": "renewal_configuration",
+            "sender_source": "user_configuration",
             "attachment_count": len(attachments),
         }
         
@@ -1992,7 +2038,6 @@ async def send_renewal_agent_email_endpoint(
     username: str = Depends(current_username),
     profile: AccessProfile = Depends(require_module_access("renovaciones", operation=True)),
 ):
-    del username
     if insurer.casefold() != "metlife" or type.upper() != "GMM":
         raise HTTPException(status_code=422, detail="El envío al agente solo está disponible para MetLife GMM")
 
@@ -2069,8 +2114,8 @@ async def send_renewal_agent_email_endpoint(
             elif exp_path.startswith("http"):
                 body += f"\n\nLink al expediente: {exp_path}"
 
-        from services.renewal_documents import customer_renewal_attachments
-        attachments = customer_renewal_attachments(attachments)
+        from services.renewal_documents import metlife_gmm_email_attachments
+        attachments = metlife_gmm_email_attachments(attachments)
 
         send_email_smtp(
             subject,
@@ -2078,7 +2123,7 @@ async def send_renewal_agent_email_endpoint(
             recipients,
             attachments,
             cc_recipients=cc_recipients,
-            settings=renewal_smtp_settings(),
+            settings=manual_renewal_smtp_settings(username),
         )
         renewal = db.query(Renewal).filter(Renewal.original_policy_id == policy.id).first()
         if renewal is None:

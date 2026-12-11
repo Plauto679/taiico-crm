@@ -1,0 +1,33 @@
+{
+  "version": "2026-11-24.1",
+  "sources": [
+    {
+      "url": "https://www.metlife.com.mx/tramites-y-servicios/tramites-de-seguros-de-gastos-medicos/reembolso/",
+      "verified_on": "2026-11-24",
+      "html_sha256": "bdeccd0c5bbea28aa7224982379726debbfa56acf263c75cf5cde724bbf5822d",
+      "scope": "public_website_operational_reference",
+      "review_required_on_change": true
+    },
+    {
+      "url": "https://www.metlife.com.mx/tramites-y-servicios/tramites-de-seguros-de-gastos-medicos/cirugia-programada/",
+      "verified_on": "2026-11-24",
+      "html_sha256": "8f55fc0f0fe3741c255e0689d53d10761f8ff69ddd0665ce1c89f7ebd09126ba",
+      "scope": "public_website_operational_reference",
+      "review_required_on_change": true
+    },
+    {
+      "url": "https://www.metlife.com.mx/tramites-y-servicios/tramites-de-seguros-de-gastos-medicos/ingreso-hospitalitario/",
+      "verified_on": "2026-11-24",
+      "html_sha256": "7e19c449d884aa246a3db2474a6247a4ffe8388d146043a0d1079c60c4178a1b",
+      "scope": "public_website_operational_reference",
+      "review_required_on_change": true
+    },
+    {
+      "url": "https://www.metlife.com.mx/tramites-y-servicios/tramites-de-seguros-de-gastos-medicos/programa-case-management/",
+      "verified_on": "2026-11-24",
+      "html_sha256": "10595f310e099dc8c9864ac1e55ce113e7ca882ba9971329a35098fb65997fb1",
+      "scope": "public_website_operational_reference",
+      "review_required_on_change": true
+    }
+  ]
+}

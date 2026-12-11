@@ -88,7 +88,11 @@ class SocialDelivery(Base):
 def init_schema():
     Base.metadata.create_all(engine, tables=[SocialCampaign.__table__, SocialAsset.__table__, SocialPost.__table__, SocialEvent.__table__, SocialDelivery.__table__])
 
-def serialize(row): return {c.name: getattr(row,c.name) for c in row.__table__.columns}
+def serialize(row):
+    data = {c.name: getattr(row,c.name) for c in row.__table__.columns}
+    if isinstance(row, SocialPost):
+        data['asset_type'] = 'video' if row.asset_id and (ASSETS / f'{row.asset_id}.mp4').is_file() else 'image'
+    return data
 def serialize_post(db, post):
     data = serialize(post)
     delivery = db.get(SocialDelivery, post.id)
@@ -238,12 +242,13 @@ async def upload(file:UploadFile=File(...), profile=Depends(require_operation)):
     return {'id':id}
 
 @router.get('/assets/{id}')
-def asset(id:str):
+def asset(id:str, poster:bool=False):
     with SessionLocal() as db:
         if not db.get(SocialAsset,id): raise HTTPException(404,'Arte no encontrado')
-    path=ASSETS/f'{id}.png'
+    video=ASSETS/f'{id}.mp4'
+    path=video if video.is_file() and not poster else ASSETS/f'{id}.png'
     if not path.is_file(): raise HTTPException(404,'Archivo no disponible')
-    return FileResponse(path,media_type='image/png',headers={'Cache-Control':'private, no-store'})
+    return FileResponse(path,media_type='video/mp4' if path.suffix=='.mp4' else 'image/png',headers={'Cache-Control':'private, no-store'})
 
 @router.get('/results')
 def publication_results():

@@ -22,7 +22,7 @@ def _read_base(path: str, branch: str, modified_ns: int, size: int):
     return [row.normalized_payload for row in rows]
 
 
-def collection_base(branch, start_date, end_date, profile):
+def collection_base(branch, start_date, end_date, profile, *, include_portal=True):
     try:
         start = date.fromisoformat(start_date) if start_date else None
         end = date.fromisoformat(end_date) if end_date else None
@@ -30,7 +30,7 @@ def collection_base(branch, start_date, end_date, profile):
         raise HTTPException(422, "Las fechas deben tener formato YYYY-MM-DD") from exc
     if start and end and start > end:
         raise HTTPException(422, "La fecha inicial no puede ser posterior a la final")
-    if profile.is_agent and not profile_allows_insurer(profile, "metlife"):
+    if not profile_allows_insurer(profile, "metlife"):
         return []
     path = Path(METLIFE_PATHS[f"RENOVACIONES_{branch}"])
     try:
@@ -39,7 +39,7 @@ def collection_base(branch, start_date, end_date, profile):
     except FileNotFoundError as exc:
         raise HTTPException(404, f"Carga la base de Metlife {branch} en Carga de Bases") from exc
     promoterias = promotoria_by_agent_key()
-    portal_checks = portal_collection_index() if branch == "GMM" else {}
+    portal_checks = portal_collection_index() if branch == "GMM" and include_portal else {}
     results = []
     for payload in payloads:
         if not payload.get("policy_number"):

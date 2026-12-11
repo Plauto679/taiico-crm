@@ -16,7 +16,7 @@ from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib.colors import black, white
 from reportlab.pdfbase.pdfmetrics import stringWidth
-from services import mesa_ocr, mesa_claims
+from services import mesa_ocr, mesa_claims, mesa_extraction
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / 'assets/metlife_forms/medicalife-familiar-ig-1-002-v27.pdf'
@@ -126,9 +126,31 @@ def _has_images(page):
     return walk(page.get('/Resources'))
 
 
+def _read_in_batches(content, reader):
+    """Bounded sequential OCR chunks; remap evidence to original page numbers."""
+    def read(indices):
+        writer = PdfWriter()
+        for index in indices:
+            writer.add_page(reader.pages[index])
+        stream = io.BytesIO()
+        writer.write(stream)
+        if len(stream.getvalue()) > MAX_READ and len(indices) > 1:
+            middle = len(indices) // 2
+            return read(indices[:middle]) + read(indices[middle:])
+        try:
+            recognized = mesa_ocr.read_pages(stream.getvalue())
+            if len(recognized) != len(indices):
+                raise HTTPException(422, 'OCR no cubrió todas las páginas del bloque.')
+            return [{**p, 'page': indices[i] + 1} for i, p in enumerate(recognized)]
+        except HTTPException as exc:
+            return [{'page': i + 1, 'text': '', 'method': 'ocr_failed', 'error': str(exc.detail), 'lines': []} for i in indices]
+    return [p for start in range(0, len(reader.pages), 5)
+            for p in read(list(range(start, min(start + 5, len(reader.pages)))))]
+
+
 def extract_candidates(content):
-    if len(content) > MAX_READ:
-        raise HTTPException(413, 'La lectura admite PDF, JPG o PNG de hasta 4 MB.')
+    if len(content) > 25 * 1024 * 1024:
+        raise HTTPException(413, 'La lectura admite archivos de hasta 25 MB.')
     try:
         native = []
         needs_ocr = []
@@ -136,8 +158,8 @@ def extract_candidates(content):
             reader = PdfReader(io.BytesIO(content))
             if reader.is_encrypted:
                 raise ValueError('encrypted')
-            if not 0 < len(reader.pages) <= 30:
-                raise HTTPException(422, 'La lectura admite hasta 30 páginas. Divide el documento.')
+            if not 0 < len(reader.pages) <= 120:
+                raise HTTPException(422, 'La lectura admite hasta 120 páginas por documento.')
             for number, page in enumerate(reader.pages, 1):
                 text = page.extract_text() or ''
                 native.append({'page': number, 'text': text, 'method': 'text', 'lines': []})
@@ -149,7 +171,7 @@ def extract_candidates(content):
             raise HTTPException(422, 'Solo se pueden leer PDF, JPG y PNG.')
         pages = native
         if needs_ocr:
-            recognized = mesa_ocr.read_pages(content)
+            recognized = _read_in_batches(content, reader) if native and (len(native) > 30 or len(content) > MAX_READ) else mesa_ocr.read_pages(content)
             if native and len(recognized) != len(native):
                 raise HTTPException(422, 'La lectura del escaneo no cubrió todas las páginas.')
             pages = []
@@ -161,10 +183,10 @@ def extract_candidates(content):
                     pages.append({**item, 'text': original['text'] + '\n' + item['text'], 'method': 'text+ocr'})
                 else:
                     pages.append(item)
-        if sum(len(page['text']) for page in pages) > 100000:
+        if sum(len(page['text']) for page in pages) > 400000:
             raise HTTPException(422, 'El documento contiene demasiado texto. Divide el archivo.')
         patterns = {
-            'rfc': r'(?<![A-Z0-9Ñ&])[A-ZÑ&]{4}\d{6}[A-Z0-9]{3}(?![A-Z0-9])',
+            'rfc': r'(?<![A-Z0-9Ñ&])[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}(?![A-Z0-9])',
             'curp': r'(?<![A-Z0-9])[A-Z]{4}\d{6}[HM][A-Z]{5}[A-Z0-9]\d(?![A-Z0-9])',
             'email': r'[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}',
             'phone': r'(?<!\d)(?:\+52[ -]?)?(?:\d{2,3}[ -])?\d{3,4}[ -]\d{4}(?!\d)',
@@ -200,11 +222,12 @@ def extract_candidates(content):
                         continue
                     seen.add(key)
                     candidates.append({'field': field, 'value': value, 'page': page['page'], 'method': page['method'], 'excerpt': match.group().strip()})
-        return {'candidates': candidates[:40], 'partial': len(candidates) > 40,
+        return mesa_extraction.enrich({'candidates': candidates, 'partial': any(p.get('error') for p in pages),
+                'page_errors': [{'page': p['page'], 'error': p['error']} for p in pages if p.get('error')],
                 'used_ocr': bool(needs_ocr),
-                'pages': [{'page': p['page'], 'text': p['text'][:6000], 'method': p['method'],
-                           'partial': len(p['text']) > 6000} for p in pages],
-                'notice': 'Lectura local de escaneo. Revisa letras, números y a quién corresponde cada dato antes de confirmar.' if needs_ocr else 'Coincidencias del documento, no atribuidas automáticamente al contratante. Revisa la evidencia antes de confirmar.'}
+                'pages': [{'page': p['page'], 'text': p['text'], 'method': p['method'],
+                           'partial': bool(p.get('error'))} for p in pages],
+                'notice': 'Lectura local de escaneo. Revisa letras, números y a quién corresponde cada dato antes de confirmar.' if needs_ocr else 'Coincidencias del documento, no atribuidas automáticamente al contratante. Revisa la evidencia antes de confirmar.'}, content)
     except HTTPException:
         raise
     except Exception:
