@@ -11,8 +11,9 @@ from pydantic import BaseModel, Field, ConfigDict, model_validator
 from database import AuditLog, SessionLocal, Policy, Payment
 from services.auth import AccessProfile
 from services.authorization import require_module_access
-from services.agent_scope import profile_allows_insurer, profile_policy_numbers
+from services.agent_scope import profile_allows_insurer
 from services.metlife_collection_base import collection_base
+from services.collection_scope import collection_policy_numbers
 
 router = APIRouter()
 Insurer = Literal['Metlife', 'SURA', 'AARCO_AXA']
@@ -53,7 +54,7 @@ def visible_policies(insurer, branch, profile):
         query = db.query(Policy.policy_number).join(Payment).filter(
             Policy.insurer_id == ('sura' if insurer == 'SURA' else 'aarco'))
         if profile.is_agent:
-            query = query.filter(Policy.policy_number.in_(tuple(profile_policy_numbers(profile) or ())))
+            query = query.filter(Policy.policy_number.in_(tuple(collection_policy_numbers(db, insurer, profile) or ())))
         return {str(row[0]).strip() for row in query.distinct().all()}
 
 

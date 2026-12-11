@@ -6,9 +6,10 @@ from services.cartera import prospector_commission_is_expired
 from services.auth import AccessProfile
 from services.authorization import current_access_profile, require_module_access
 from services.metlife_collection_base import collection_base
+from services.collection_scope import collection_policy_numbers
 from starlette.concurrency import run_in_threadpool
 from typing import Literal
-from services.agent_scope import profile_allows_insurer, profile_policy_numbers
+from services.agent_scope import profile_allows_insurer
 
 router = APIRouter(prefix="/cobranza", tags=["cobranza"])
 
@@ -86,7 +87,7 @@ def get_payment_evidence_for_insurer(
         if profile and not profile_allows_insurer(profile, insurer_id):
             return []
         if profile and profile.is_agent:
-            allowed = profile_policy_numbers(profile) or frozenset()
+            allowed = collection_policy_numbers(db, insurer_id, profile) or frozenset()
             if not profile_allows_insurer(profile, insurer_id) or not allowed:
                 return []
             query = query.filter(PaymentEvidenceRecord.policy_number.in_(tuple(allowed)))
@@ -118,7 +119,7 @@ def get_payment_evidence_summary_for_insurer(
         if profile and not profile_allows_insurer(profile, insurer_id):
             return []
         if profile and profile.is_agent:
-            allowed = profile_policy_numbers(profile) or frozenset()
+            allowed = collection_policy_numbers(db, insurer_id, profile) or frozenset()
             if not profile_allows_insurer(profile, insurer_id) or not allowed:
                 return []
             query = query.filter(PaymentEvidenceRecord.policy_number.in_(tuple(allowed)))
@@ -275,7 +276,7 @@ async def get_cobranza_vida(
         if not profile_allows_insurer(profile, insurer):
             return []
         if profile.is_agent:
-            allowed = profile_policy_numbers(profile) or frozenset()
+            allowed = collection_policy_numbers(db, insurer, profile) or frozenset()
             if not profile_allows_insurer(profile, insurer) or not allowed:
                 return []
             query = query.filter(Policy.policy_number.in_(tuple(allowed)))
@@ -396,7 +397,7 @@ async def get_cobranza_gmm(
         if not profile_allows_insurer(profile, insurer):
             return []
         if profile.is_agent:
-            allowed = profile_policy_numbers(profile) or frozenset()
+            allowed = collection_policy_numbers(db, insurer, profile) or frozenset()
             if not profile_allows_insurer(profile, insurer) or not allowed:
                 return []
             query = query.filter(Policy.policy_number.in_(tuple(allowed)))

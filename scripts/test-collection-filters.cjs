@@ -21,3 +21,16 @@ assert(!f.matchesCollectionFilter({},'supervision',today,{followUp:'Pagado'}));
 assert(f.matchesCollectionFilter({},'supervision',today));
 assert(f.matchesCollectionFilter({'Inicio Vigencia':'2020-06-01'},'month',today,{month:'06',start:'2040-01-01'}));
 console.log('Collection filters: date boundaries, timezone, leap years, missing dates, portal precedence and independent follow-up filters passed.');
+
+// Vida only: persistency follows 24 rolling months; efficiency follows calendar years.
+assert.equal(f.lifeCollectionIndicators({'Inicio Vigencia':'2024-01-01'}, '2026-12-11').efficiency, 'Sí');
+assert.equal(f.lifeCollectionIndicators({'Inicio Vigencia':'2024-01-01'}, '2026-12-11').persistency, 'No');
+assert.equal(f.lifeCollectionIndicators({'Inicio Vigencia':'2024-12-11'}, '2026-12-11').persistency, 'Sí');
+assert.equal(f.lifeCollectionIndicators({'Inicio Vigencia':'2024-12-10'}, '2026-12-11').persistency, 'No');
+assert.equal(f.lifeCollectionIndicators({'Inicio Vigencia':'2024-12-31'}, '2027-01-01').efficiency, 'No');
+assert.equal(f.lifeCollectionIndicators({'Inicio Vigencia':'2025-01-01'}, '2027-01-01').efficiency, 'Sí');
+assert.equal(f.lifeCollectionIndicators({'Inicio Vigencia':'2027-12-31'}, '2027-01-01').efficiency, 'No');
+assert.equal(f.lifeCollectionIndicators({'Inicio Vigencia':'2024-02-29'}, '2026-02-28').persistencyUntil, '2026-02-28');
+assert.equal(f.lifeCollectionIndicators({'Inicio Vigencia':'2024-02-29'}, '2026-03-01').persistency, 'No');
+assert.equal(f.lifeCollectionIndicators({}, '2026-12-11').efficiency, 'Sin fecha');
+console.log('MetLife Vida efficiency and persistency boundaries passed.');

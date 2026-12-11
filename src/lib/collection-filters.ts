@@ -45,3 +45,22 @@ export function matchesCollectionFilter(row: CollectionDates, filter: Collection
     }
     return true;
 }
+
+/** MetLife Vida horizons based on Inicio Vigencia, the agreed emission date. */
+export function lifeCollectionIndicators(row: CollectionDates, today: string): {
+    efficiency: 'Sí' | 'No' | 'Sin fecha';
+    persistency: 'Sí' | 'No' | 'Sin fecha';
+    persistencyUntil: string;
+} {
+    const issued = validDate(row['Inicio Vigencia']);
+    if (!issued) return { efficiency: 'Sin fecha', persistency: 'Sin fecha', persistencyUntil: 'Sin fecha' };
+    const year = Number(issued.slice(0, 4));
+    const month = Number(issued.slice(5, 7));
+    const day = Math.min(Number(issued.slice(8, 10)), new Date(Date.UTC(year + 2, month, 0)).getUTCDate());
+    const until = `${year + 2}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    return {
+        efficiency: issued <= today && year >= Number(today.slice(0, 4)) - 2 ? 'Sí' : 'No',
+        persistency: issued <= today && today <= until ? 'Sí' : 'No',
+        persistencyUntil: until,
+    };
+}
