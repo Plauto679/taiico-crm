@@ -1,0 +1,38 @@
+[
+  {
+    "id": "taiico-organico-2027-01-02-facebook",
+    "campaign_id": "taiico-organico-2027-01",
+    "title": "Reyes: también se regala tiempo",
+    "channel": "facebook",
+    "copy": "La ilusión de Reyes también cabe en una tarde juntos. Antes de comprar, define cuánto puedes destinar y piensa en algo que puedan disfrutar en familia.\nUn juego, una historia o una comida compartida también pueden convertirse en un recuerdo.\n\nSigue a Taiico para entender tu protección, paso a paso.\n#Taiico #Plauto #EmpiezaConClaridad",
+    "status": "revision",
+    "planned_at": "2027-01-05T12:00:00-06:00",
+    "landing_url": "https://taiico.com/origen-rosca-de-reyes-tradicion-mexico/",
+    "notes": "MATERIAL PRODUCIDO PARA REVISIÓN: Imagen PNG vertical 4:5. Ilustración con Plauto generada con image_gen integrado.\nARCHIVO: artes/02-reyes.png\nCONTROL: revisar copy y material antes de marcar Listo. No aprobado ni enviado a redes. Sin servicios nuevos de pago, APIs facturadas ni música de terceros.\nDIRECCIÓN ORIGINAL: Plauto junto a una rosca y un juego de mesa, ambiente mexicano cálido. Titular: «Los recuerdos también son un regalo». Evitar asociar compra de seguro con obligación de cuidar a los hijos.\nPlan y fuentes: docs/marketing/enero-2027/plan.json. Fechas y copy conservados.\nBLOG PUBLICADO: https://taiico.com/origen-rosca-de-reyes-tradicion-mexico/\nArtículo sobre origen y significados de la rosca, con imágenes. Enlace asociado para revisión editorial. Integrar la invitación de lectura al copy al revisar; no se modificó el copy ni se envió a redes. En Instagram no asumir enlace clicable en el pie ni enlace de bio configurado.",
+    "asset_id": "147b49ce-00bb-55ea-a15d-794137098d79",
+    "revision": 3,
+    "publication_url": "",
+    "published_at": null,
+    "metrics": null,
+    "updated_at": "2026-12-09T19:57:07.436842+00:00",
+    "asset_type": "image"
+  },
+  {
+    "id": "taiico-organico-2027-01-02-instagram",
+    "campaign_id": "taiico-organico-2027-01",
+    "title": "Reyes: también se regala tiempo",
+    "channel": "instagram",
+    "copy": "La ilusión de Reyes también cabe en una tarde juntos. Antes de comprar, define cuánto puedes destinar y piensa en algo que puedan disfrutar en familia.\nUn juego, una historia o una comida compartida también pueden convertirse en un recuerdo.\n\nSigue a Taiico para entender tu protección, paso a paso. Toca nuestro nombre y pulsa «Seguir» en el perfil.\n#Taiico #Plauto #EmpiezaConClaridad",
+    "status": "revision",
+    "planned_at": "2027-01-06T12:00:00-06:00",
+    "landing_url": "https://taiico.com/origen-rosca-de-reyes-tradicion-mexico/",
+    "notes": "MATERIAL PRODUCIDO PARA REVISIÓN: Imagen PNG vertical 4:5. Ilustración con Plauto generada con image_gen integrado.\nARCHIVO: artes/02-reyes.png\nCONTROL: revisar copy y material antes de marcar Listo. No aprobado ni enviado a redes. Sin servicios nuevos de pago, APIs facturadas ni música de terceros.\nDIRECCIÓN ORIGINAL: Plauto junto a una rosca y un juego de mesa, ambiente mexicano cálido. Titular: «Los recuerdos también son un regalo». Evitar asociar compra de seguro con obligación de cuidar a los hijos.\nPlan y fuentes: docs/marketing/enero-2027/plan.json. Fechas y copy conservados.\nBLOG PUBLICADO: https://taiico.com/origen-rosca-de-reyes-tradicion-mexico/\nArtículo sobre origen y significados de la rosca, con imágenes. Enlace asociado para revisión editorial. Integrar la invitación de lectura al copy al revisar; no se modificó el copy ni se envió a redes. En Instagram no asumir enlace clicable en el pie ni enlace de bio configurado.",
+    "asset_id": "147b49ce-00bb-55ea-a15d-794137098d79",
+    "revision": 3,
+    "publication_url": "",
+    "published_at": null,
+    "metrics": null,
+    "updated_at": "2026-12-09T19:57:07.440091+00:00",
+    "asset_type": "image"
+  }
+]

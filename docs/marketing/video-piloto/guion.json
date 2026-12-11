@@ -1,0 +1,43 @@
+{
+  "scenes": [
+    [
+      "ANTES DE ELEGIR",
+      "Un seguro.\nTres preguntas.",
+      "Empieza por entender\nlo que necesitas.",
+      "Antes de elegir un seguro, hazte tres preguntas."
+    ],
+    [
+      "PREGUNTA 01",
+      "¿Qué quiero\nproteger?",
+      "Tu familia. Tu salud.\nTu patrimonio.",
+      "Primera: ¿qué quiero proteger? Piensa en tu familia, tu salud o tu patrimonio."
+    ],
+    [
+      "PREGUNTA 02",
+      "¿Qué cubre\ny qué no?",
+      "Límites · exclusiones\nPeriodos de espera",
+      "Segunda: ¿qué cubre y qué no? Revisa límites, exclusiones y periodos de espera."
+    ],
+    [
+      "PREGUNTA 03",
+      "¿Cuánto tendría\nque pagar?",
+      "Prima y, cuando apliquen,\ndeducible y coaseguro.",
+      "Tercera: ¿cuánto tendría que pagar? Pregunta por la prima y, cuando apliquen, el deducible y el coaseguro."
+    ],
+    [
+      "CON PLAUTO",
+      "Entiende tus seguros,\npaso a paso.",
+      "Sigue a Taiico",
+      "Soy Plauto. Sigue a Taiico para entender tus seguros, paso a paso."
+    ]
+  ],
+  "durations": [
+    4.041666666666667,
+    6.333333333333333,
+    6.583333333333333,
+    8.208333333333334,
+    5.791666666666667
+  ],
+  "status": "Borrador para revisión; no publicar",
+  "voice": "Paulina de macOS; provisional"
+}

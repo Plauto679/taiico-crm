@@ -1,0 +1,42 @@
+[
+  {
+    "file": "04-ser-agente.mp4",
+    "size": [
+      720,
+      1280
+    ],
+    "duration": 25.0,
+    "fps": 24.0,
+    "codec": "h264"
+  },
+  {
+    "file": "07-carpeta.mp4",
+    "size": [
+      720,
+      1280
+    ],
+    "duration": 25.0,
+    "fps": 24.0,
+    "codec": "h264"
+  },
+  {
+    "file": "09-seguimiento.mp4",
+    "size": [
+      720,
+      1280
+    ],
+    "duration": 25.0,
+    "fps": 24.0,
+    "codec": "h264"
+  },
+  {
+    "file": "03-compromisos.mp4",
+    "size": [
+      720,
+      1280
+    ],
+    "duration": 25.0,
+    "fps": 24.0,
+    "codec": "h264"
+  }
+]

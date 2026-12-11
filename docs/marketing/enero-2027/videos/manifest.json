@@ -1,0 +1,150 @@
+[
+  {
+    "topic": 3,
+    "file": "03-compromisos.mp4",
+    "duration": 25,
+    "width": 720,
+    "height": 1280,
+    "fps": 24,
+    "audio": "Sin audio; todo el contenido está en pantalla.",
+    "scenes": [
+      [
+        "¿Todo llega\nal mismo tiempo?",
+        "Empieza por verlo claro.",
+        "papers"
+      ],
+      [
+        "Reúne tus fechas",
+        "Un calendario para tus\ncompromisos conocidos.",
+        "calendar"
+      ],
+      [
+        "Revisa tu póliza",
+        "Ubica su vigencia y las\ncondiciones de pago.",
+        "document"
+      ],
+      [
+        "Anota tus dudas",
+        "Consulta lo que aún\nnecesitas aclarar.",
+        "question"
+      ],
+      [
+        "Sigue a Taiico",
+        "Entiende tu protección,\npaso a paso.",
+        "follow"
+      ]
+    ],
+    "cost": "Render local, sin API ni servicio de pago."
+  },
+  {
+    "topic": 4,
+    "file": "04-ser-agente.mp4",
+    "duration": 25,
+    "width": 720,
+    "height": 1280,
+    "fps": 24,
+    "audio": "Sin audio; todo el contenido está en pantalla.",
+    "scenes": [
+      [
+        "¿Ser agente está\nen tus planes?",
+        "Empieza con tres preguntas.",
+        "doors"
+      ],
+      [
+        "¿Qué preparación\nnecesito?",
+        "Conoce los requisitos\ny la formación.",
+        "book"
+      ],
+      [
+        "¿Cómo es\nel día a día?",
+        "Escuchar, aprender\ny dar seguimiento.",
+        "conversation"
+      ],
+      [
+        "¿Qué apoyo\nofrece la promotoría?",
+        "Pregunta por su modelo\ny acompañamiento.",
+        "doors"
+      ],
+      [
+        "Sigue a Taiico",
+        "Aprende sobre asesoría\ny desarrollo como agente.",
+        "follow"
+      ]
+    ],
+    "cost": "Render local, sin API ni servicio de pago."
+  },
+  {
+    "topic": 7,
+    "file": "07-carpeta.mp4",
+    "duration": 25,
+    "width": 720,
+    "height": 1280,
+    "fps": 24,
+    "audio": "Sin audio; todo el contenido está en pantalla.",
+    "scenes": [
+      [
+        "¿Dónde quedó\ntu póliza?",
+        "Organiza tu información.",
+        "papers"
+      ],
+      [
+        "Ubica tu póliza",
+        "Guárdala en una\ncarpeta segura.",
+        "folder"
+      ],
+      [
+        "Revisa su vigencia",
+        "Ten a la mano\nlas fechas importantes.",
+        "calendar"
+      ],
+      [
+        "Identifica el\ncontacto oficial",
+        "Usa los canales de atención\nde tu aseguradora.",
+        "phone"
+      ],
+      [
+        "Sigue a Taiico",
+        "Aprende a cuidar\ntu información.",
+        "follow"
+      ]
+    ],
+    "cost": "Render local, sin API ni servicio de pago."
+  },
+  {
+    "topic": 9,
+    "file": "09-seguimiento.mp4",
+    "duration": 25,
+    "width": 720,
+    "height": 1280,
+    "fps": 24,
+    "audio": "Sin audio; todo el contenido está en pantalla.",
+    "scenes": [
+      [
+        "¿Seguimiento\no insistencia?",
+        "Acompañar también\nes respetar.",
+        "notifications"
+      ],
+      [
+        "Acuerda el canal",
+        "Pregunta por dónde\nprefiere conversar.",
+        "phone"
+      ],
+      [
+        "Elige el momento",
+        "«¿Cuándo te vendría bien\nretomar esta duda?»",
+        "clock"
+      ],
+      [
+        "Aclara el motivo",
+        "Retoma lo acordado.\nEvita insistir sin permiso.",
+        "conversation"
+      ],
+      [
+        "Sigue a Taiico",
+        "Aprende sobre asesoría\ny desarrollo como agente.",
+        "follow"
+      ]
+    ],
+    "cost": "Render local, sin API ni servicio de pago."
+  }
+]

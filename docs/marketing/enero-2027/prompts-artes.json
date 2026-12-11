@@ -1,0 +1,14 @@
+{
+  "tool": "image_gen integrado; sin API key ni CLI facturada",
+  "reference": "public/plauto/plauto.png",
+  "specification": "Plauto de public/plauto/plauto.png: pingüino negro y blanco, pico y patas naranja, sin ropa. Ilustración editorial cálida con textura de papel, azules Taiico, crema y acentos naranja. Vertical 4:5, tipografía legible, márgenes amplios, sin botones falsos ni promesas de productos. Marca TAIICO y CTA seguir.",
+  "artwork_briefs": {
+    "1": "Plauto abre libreta 2027 con iconos familia, hogar y proyecto. Titular: Una prioridad. Un primer paso.",
+    "2": "Plauto en mesa familiar con rosca de Reyes y juego. Titular: Los recuerdos también son un regalo. 6 de enero.",
+    "5": "Plauto compara tarjetas con lupa. Titular: Compara más que el precio. Etiquetas: Coberturas, Exclusiones, Pagos.",
+    "6": "Plauto conversa con mujer adulta a la misma altura. Titular: Escuchar es el primer paso. Globo: ¿Qué te gustaría entender mejor? Escuchar · Explicar · Comprobar.",
+    "8": "Plauto junto a pizarra y libro abierto. Titular: Preguntar también es aprender. 24 DE ENERO. Día Internacional de la Educación.",
+    "10": "Plauto guarda notas en libreta. Titular: Un aprendizaje. Una nueva pregunta. Tarjetas Lo que aprendí / Mi siguiente pregunta. ENERO / FEBRERO."
+  },
+  "note": "Especificaciones finales y textos de los seis artes; renders originales conservados en artes/."
+}

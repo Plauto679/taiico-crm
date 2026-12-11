@@ -182,3 +182,117 @@ Al validar se registra en Siniestros como «Cirugía Programada» o «Pago Direc
 Validación de esta entrega: 558 pruebas y 121 subtests en la suite completa; 41 pruebas focalizadas posteriores al ajuste final de revisión y fecha del registro. TypeScript, lint y build aprobados. PDFs ficticios comprobados en valores canónicos y widgets, y renderizados (seis páginas, modalidad correcta, sin precargar consentimientos). Navegador: ambos recorridos, documentos condicionales, borrador que no satisface firma, propuesta Plauto, revisión obligatoria, vínculo a Siniestros y móvil sin desbordamiento.
 
 Activado en `.next-mesa-hospital-20261115-final`, sin migración ni ampliación de acceso. Respaldo consistente SQLite y manifiesto en `.runtime/deploy-backups/mesa-hospital-20261115-081059/`. Reinicio solo backend/frontend. Comprobación diaria ejecutada satisfactoriamente para emisión, reembolso, cirugía y pago directo. Verificación pública: las tres cuentas del piloto, bloqueo de otro administrador y anónimo, opciones de nuevo trámite y ayuda actualizada. No se crearon expedientes, documentos ni filas operativas de prueba en producción.
+
+### Piloto de extracción y evidencia — 24 noviembre 2026
+
+Implementación local, sin activar aceptación automática ni notificaciones:
+
+- PDF de hasta 25 MB y 120 páginas. Los documentos que exceden los límites del
+  trabajador OCR se dividen en bloques internos de cinco páginas, reducidos por
+  tamaño cuando corresponde. La evidencia mantiene el número de página original.
+  Una página que por sí sola exceda 4 MB puede requerir revisión manual; JPG/PNG
+  siguen sujetos al límite de 4 MB del trabajador. Los fallos de bloques son
+  explícitos y no equivalen a documentos faltantes.
+- RFC de personas físicas y morales; propuestas adicionales de nombres, domicilio,
+  identificación y nacimiento desde etiquetas SUD. No se garantiza cobertura de
+  todos los campos ni exactitud OCR. El texto visible tiene un máximo de 6.000
+  caracteres por página; su truncamiento queda marcado como lectura parcial.
+- Los contactos de emisores conocidos (CFE, SAT, MetLife) se etiquetan como emisor
+  y no se pueden aplicar mediante el endpoint anterior de confirmación. Los demás
+  datos permanecen sin rol hasta revisión. El RFC moral se conserva como evidencia,
+  sin sobrescribir el modelo anterior de persona física.
+- Operación puede confirmar, corregir o descartar un candidato indicando persona
+  y rol. Correcciones y descartes requieren motivo. Se conserva snapshot de la
+  extracción en `MesaCase.documents`, decisiones acumuladas y evento de auditoría
+  con documento, SHA256, página, valor original, actor, fecha y revisión.
+- `POST /mesa-control/cases/{case_id}/documents/{document_id}/review-extraction`
+  exige permiso de operación, perfil administrador, alcance del expediente,
+  hash de documento coincidente, candidato verificable y revisión no obsoleta.
+  No cambia datos de Pendientes; reabre la preparación para invalidar validaciones
+  previas. No genera aceptación ni comunicaciones. El JSON se conserva en la BD
+  del expediente; esta entrega no exporta automáticamente un archivo a Drive.
+- La interfaz permite abrir la página original, registrar una decisión y consultar
+  las revisiones previas. No certifica firma, cotejo físico ni suscripción médica.
+
+Se repitió la lectura offline con los mismos 15 archivos (hash idéntico) de dos
+expedientes existentes de emisión: GMM y Vida persona moral. Las evidencias con
+información personal se guardan únicamente en directorios locales ignorados por
+Git, nunca como fixtures. Los tests del repositorio usan documentos sintéticos.
+
+Desplegado el 24/11/2026 en `.next-mesa-evidence-20261124T141505Z`.
+Respaldo consistente SQLite, configuración y reversión frontend en
+`.runtime/deploy-backups/mesa-evidence-20261124T141505Z/`.
+62 pruebas de Mesa y build de producción aprobados. Reinicio únicamente de
+backend/frontend. Verificación pública HTTPS: Pamela, Alberto y Flor con
+operación/revisión y OCR; anónimo y otro administrador bloqueados. Se comprobó
+el nuevo endpoint sin escribir registros y la entrega del nuevo componente JS
+bajo la sesión de Pamela. Sin migración, ampliación de acceso, aceptación
+automática, cambios de expedientes reales ni envío de notificaciones.
+
+### Revisión asistida de Siniestros — 24 noviembre 2026
+
+`mesa_claim_review.py` separa la revisión documental de reembolso, cirugía y pago
+ directo con condiciones de tres estados: aplica, no aplica y por confirmar.
+Los nombres de archivos no acreditan su tipo ni la integridad del documento.
+Cada regla incluye fuente oficial, fecha y hash de consulta; inventario de fuentes
+en `backend/assets/metlife_claim_review/sources.json`. No sustituye condiciones
+particulares de póliza ni selección médica. La consulta es versionada, no un
+monitor automático de cambios de las páginas.
+
+La interfaz coloca esta revisión antes de los documentos y retira del recorrido
+visible de Siniestros el generador y chat de llenado de solicitudes. La captura
+operativa existente sigue disponible para el personal; esta entrega no añade un
+portal externo ni deduce todas las condiciones automáticamente.
+
+Operación registra resultado, motivo y evidencia con página. Las decisiones se
+invalidan si cambian datos, documentos, clasificación, revisiones de extracción
+o versión de fuentes. Los conflictos comparan exclusivamente datos que operación
+asignó a la misma persona y rol. Se preserva el histórico. No hay migración SQL.
+
+Case Management es un aviso separado, no requisito ni inscripción. Registrar una
+posible oportunidad exige confirmar diagnóstico documentado del paciente y aportar
+evidencia. No se infieren diagnósticos de palabras sueltas, antecedentes o notas.
+No se mandan mensajes ni se realizan cambios de cobertura/aceptación automáticos.
+
+Prueba de lectura: dos expedientes reales de reembolso y uno de programación de
+medicamentos; este último se mantuvo fuera de las tres modalidades, sin reclasificar.
+Se localizaron 15 expedientes no vacíos vinculados a Siniestros, sin muestra real
+identificada de cirugía/pago directo; esas ramas se probaron con casos sintéticos.
+Se conservaron los XML sin afirmar conciliación fiscal automática. Los resultados
+con datos personales quedan únicamente en `tmp/` y `output/`, ignorados por Git.
+
+La extracción conserva ahora todo el texto dentro del límite total de 400.000
+caracteres; solo el contexto enviado al chat conserva el recorte explícito de
+6.000 caracteres por página. Esto evita perder evidencia en documentos extensos.
+
+Publicado en el piloto el 24/11/2026: `.next-mesa-claims-review-20261124T143457Z`.
+Respaldo SQLite y rollback en `.runtime/deploy-backups/mesa-claims-review-20261124T143457Z/`.
+69 pruebas focalizadas, TypeScript, lint y build aprobados. Verificación HTTPS de
+las tres cuentas, endpoint nuevo y componente entregado a Pamela; anónimo y otro
+administrador bloqueados. La lista actual de Mesa no contenía casos de Siniestros:
+la prueba de documentos se hizo offline con las carpetas existentes de Pendientes,
+sin importarlas, duplicarlas ni crear casos ficticios en producción. La revisión
+nueva aparece al seleccionar un expediente de Siniestros en Mesa. No hubo envíos,
+aceptación automática, migraciones ni ampliación de accesos.
+
+### Revisión visual para operación — 25 noviembre 2026
+
+`DocumentEvidenceWorkspace` muestra imagen y candidatos de la página seleccionada
+lado a lado, con zoom, navegación, vista ampliada y corrección/confirmación/descarte
+con el historial anterior. Se conservan texto completo y avisos de páginas sin
+campos. No hay recuadros de coordenadas inventadas ni certificación de firmas.
+
+El endpoint autenticado `GET /mesa-control/cases/{case_id}/documents/{document_id}/pages/{page}/image`
+requiere administración con operación, alcance del caso y hash de extracción que
+coincida con el archivo de Drive. Devuelve PNG privado sin caché. El renderizado
+PDFium está serializado por mutex y limitado a 2400 píxeles de lado mayor; imágenes
+originales también admitidas. Dependencias declaradas: pypdfium2 y Pillow.
+
+Publicado en `.next-mesa-visual-20261125T144609Z` con respaldo SQLite y rollback en
+`.runtime/deploy-backups/mesa-visual-20261125T144609Z/`. 47 pruebas focalizadas,
+TypeScript, lint y build aprobados. Navegador con fixtures: imagen, campos por
+página, corrección sin escrituras reales, navegación, zoom, Escape y móvil sin
+desbordamiento. Pamela/Flor y endpoint verificados por HTTPS; anónimo bloqueado.
+
+La vista expone los candidatos disponibles; no integra todavía al CRM el prototipo
+local de JSON fiscal ni la reconstrucción de entregas históricas de Pendientes.

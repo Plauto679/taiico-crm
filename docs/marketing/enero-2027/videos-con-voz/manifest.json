@@ -1,0 +1,178 @@
+[
+  {
+    "topic": 3,
+    "file": "03-compromisos-voz-v2.mp4",
+    "duration": 27.333333333333332,
+    "width": 720,
+    "height": 1280,
+    "fps": 24,
+    "voice": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto",
+    "audio": "AAC mono 44.1 kHz, 128 kbps; voz local sin música",
+    "scenes": [
+      {
+        "scene": 0,
+        "text": "¿Todo llega al mismo tiempo? Empieza por verlo claro.",
+        "speech_seconds": 3.657142857142857,
+        "scene_seconds": 4.375
+      },
+      {
+        "scene": 1,
+        "text": "Reúne tus fechas. Un calendario para tus compromisos conocidos.",
+        "speech_seconds": 4.615555555555556,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 2,
+        "text": "Revisa tu póliza. Ubica su vigencia y las condiciones de pago.",
+        "speech_seconds": 4.406621315192743,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 3,
+        "text": "Anota tus dudas. Consulta lo que aún necesitas aclarar.",
+        "speech_seconds": 4.107482993197279,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 4,
+        "text": "Sigue a Taiico. Entiende tu protección, paso a paso.",
+        "speech_seconds": 4.223038548752834,
+        "scene_seconds": 4.958333333333333
+      }
+    ],
+    "status": "revision",
+    "cost": "Síntesis y render locales; sin API de pago ni nuevas suscripciones."
+  },
+  {
+    "topic": 4,
+    "file": "04-ser-agente-voz-v2.mp4",
+    "duration": 28.25,
+    "width": 720,
+    "height": 1280,
+    "fps": 24,
+    "voice": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto",
+    "audio": "AAC mono 44.1 kHz, 128 kbps; voz local sin música",
+    "scenes": [
+      {
+        "scene": 0,
+        "text": "¿Ser agente está en tus planes? Empieza con tres preguntas.",
+        "speech_seconds": 4.269478458049886,
+        "scene_seconds": 5.0
+      },
+      {
+        "scene": 1,
+        "text": "¿Qué preparación necesito? Conoce los requisitos y la formación.",
+        "speech_seconds": 4.522721088435374,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 2,
+        "text": "¿Cómo es el día a día? Escuchar, aprender y dar seguimiento.",
+        "speech_seconds": 4.256643990929705,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 3,
+        "text": "¿Qué apoyo ofrece la promotoría? Pregunta por su modelo y acompañamiento.",
+        "speech_seconds": 4.975510204081632,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 4,
+        "text": "Sigue a Taiico. Aprende sobre asesoría y desarrollo como agente.",
+        "speech_seconds": 4.536507936507936,
+        "scene_seconds": 5.25
+      }
+    ],
+    "status": "revision",
+    "cost": "Síntesis y render locales; sin API de pago ni nuevas suscripciones."
+  },
+  {
+    "topic": 7,
+    "file": "07-carpeta-voz-v2.mp4",
+    "duration": 26.541666666666668,
+    "width": 720,
+    "height": 1280,
+    "fps": 24,
+    "voice": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto",
+    "audio": "AAC mono 44.1 kHz, 128 kbps; voz local sin música",
+    "scenes": [
+      {
+        "scene": 0,
+        "text": "¿Dónde quedó tu póliza? Organiza tu información.",
+        "speech_seconds": 3.5262131519274376,
+        "scene_seconds": 4.25
+      },
+      {
+        "scene": 1,
+        "text": "Ubica tu póliza. Guárdala en una carpeta segura.",
+        "speech_seconds": 3.607845804988662,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 2,
+        "text": "Revisa su vigencia. Ten a la mano las fechas importantes.",
+        "speech_seconds": 4.232471655328798,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 3,
+        "text": "Identifica el contacto oficial. Usa los canales de atención de tu aseguradora.",
+        "speech_seconds": 5.302721088435374,
+        "scene_seconds": 6.041666666666667
+      },
+      {
+        "scene": 4,
+        "text": "Sigue a Taiico. Aprende a cuidar tu información.",
+        "speech_seconds": 3.526439909297052,
+        "scene_seconds": 4.25
+      }
+    ],
+    "status": "revision",
+    "cost": "Síntesis y render locales; sin API de pago ni nuevas suscripciones."
+  },
+  {
+    "topic": 9,
+    "file": "09-seguimiento-voz-v2.mp4",
+    "duration": 28.125,
+    "width": 720,
+    "height": 1280,
+    "fps": 24,
+    "voice": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto",
+    "audio": "AAC mono 44.1 kHz, 128 kbps; voz local sin música",
+    "scenes": [
+      {
+        "scene": 0,
+        "text": "¿Seguimiento o insistencia? Acompañar también es respetar.",
+        "speech_seconds": 4.141768707482993,
+        "scene_seconds": 4.875
+      },
+      {
+        "scene": 1,
+        "text": "Acuerda el canal. Pregunta por dónde prefiere conversar.",
+        "speech_seconds": 3.9565532879818592,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 2,
+        "text": "Elige el momento. ¿Cuándo te vendría bien retomar esta duda?",
+        "speech_seconds": 4.084172335600907,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 3,
+        "text": "Aclara el motivo. Retoma lo acordado. Evita insistir sin permiso.",
+        "speech_seconds": 4.943401360544217,
+        "scene_seconds": 6.0
+      },
+      {
+        "scene": 4,
+        "text": "Sigue a Taiico. Aprende sobre asesoría y desarrollo como agente.",
+        "speech_seconds": 4.536507936507936,
+        "scene_seconds": 5.25
+      }
+    ],
+    "status": "revision",
+    "cost": "Síntesis y render locales; sin API de pago ni nuevas suscripciones."
+  }
+]

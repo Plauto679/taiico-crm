@@ -1,0 +1,93 @@
+{
+  "campaign_id": "taiico-organico-2026-12",
+  "objective": "Crecer en seguidores relevantes en México con contenido orgánico, útil y cercano. Plauto y kit Taiico. 10 temas × Facebook e Instagram = 20 publicaciones máximas; 5 videos, 4 carruseles y 1 imagen por red. Fechas propuestas en hora CDMX. Efemérides verificadas y dos espacios flexibles de actualidad; no confundir estacionalidad con tendencia. CTA principal: seguir a Taiico. Sin pauta, compras ni nuevos servicios de pago. Producción y revisión pendientes; no son programaciones.",
+  "sources": {
+    "fiestas": "https://www.gob.mx/inpi/articulos/fiestas-de-invierno-en-las-comunidades-indigenas-la-celebracion-de-la-virgen-de-guadalupe",
+    "posadas": "https://www.gob.mx/conanp/es/articulos/las-posadas-tradicion-navidena?idiom=es",
+    "inclusion": "https://www.un.org/en/observances/day-of-persons-with-disabilities/",
+    "aguinaldo": "https://www.gob.mx/profeco/prensa/profeco-emite-algunos-consejos-para-administrar-el-aguinaldo",
+    "tendencias": "https://trends.google.com/trending?geo=MX"
+  },
+  "topics": [
+    {
+      "day": 1,
+      "title": "Tres preguntas para empezar diciembre",
+      "format": "Video",
+      "audience": "Clientes",
+      "brief": "Adaptar piloto local de 31 s. Escenas: gancho / familia-salud-patrimonio / coberturas y exclusiones / prima y, cuando apliquen, deducible y coaseguro / seguir. Plauto original, azul Taiico, texto grande y voz provisional por revisar.",
+      "flexible": ""
+    },
+    {
+      "day": 3,
+      "title": "Una buena conversación también es accesible",
+      "format": "Carrusel",
+      "audience": "Comunidad y agentes",
+      "brief": "5 láminas: entender sin barreras / preguntar preferencias / explicar sin tecnicismos / subtitular y ofrecer texto / escuchar. Evitar estereotipos, lástima o promesas de cobertura. Plauto como acompañante.",
+      "flexible": ""
+    },
+    {
+      "day": 8,
+      "title": "Diciembre sin compras en automático",
+      "format": "Video",
+      "audience": "Clientes",
+      "brief": "25 s: Plauto frente a regalos / tres preguntas en tarjetas / calendario de enero / seguir. Espacio flexible 1: sustituir el enfoque solo si hay tendencia mexicana pertinente y verificada; esta versión estacional es la alternativa.",
+      "flexible": "Validar actualidad 48–72 h antes; no es una tendencia confirmada."
+    },
+    {
+      "day": 12,
+      "title": "Diciembre nos reúne: planea tus traslados",
+      "format": "Carrusel",
+      "audience": "Clientes",
+      "brief": "5 láminas: llegar con calma / ruta / pausas / contactos y vigencia / seguir. Referencia contextual al 12 de diciembre, respetuosa e inclusiva; no usar símbolos religiosos como argumento de venta.",
+      "flexible": ""
+    },
+    {
+      "day": 16,
+      "title": "Posadas: lo mejor es compartir",
+      "format": "Video",
+      "audience": "Comunidad",
+      "brief": "20–25 s: Plauto con taza de ponche / papel picado azul y blanco / amigos acordando regreso / seguir. Movimiento de objetos y cambios de plano; tono cálido, sin dramatizar riesgos.",
+      "flexible": ""
+    },
+    {
+      "day": 19,
+      "title": "Agentes: un mensaje que sí acompaña",
+      "format": "Carrusel",
+      "audience": "Agentes y aspirantes",
+      "brief": "5 láminas: acompañar / preguntar / escuchar / acordar / seguir. Espacio flexible 2: actualidad relevante para agentes, con fuente y fecha verificadas; alternativa vigente si no hay tema adecuado.",
+      "flexible": "Revisar tendencia 48–72 h antes. No publicar noticias no verificadas."
+    },
+    {
+      "day": 24,
+      "title": "Lo más valioso de estas fiestas",
+      "format": "Imagen",
+      "audience": "Comunidad",
+      "brief": "Ilustración cálida: Plauto junto a una mesa con lugares diversos, luces discretas; azul corporativo, blanco y acentos del personaje. Mensaje: «Lo más valioso es compartir». Navidad sin presión comercial.",
+      "flexible": ""
+    },
+    {
+      "day": 28,
+      "title": "Inocentes: no te quedes con el titular",
+      "format": "Video",
+      "audience": "Clientes",
+      "brief": "25 s: titular «¿Cubre todo?» con interrogación visible / Plauto despliega cobertura, límite y exclusión / seguir. No simular noticia falsa ni siniestro. Humor suave sobre leer el titular.",
+      "flexible": ""
+    },
+    {
+      "day": 30,
+      "title": "Tres aprendizajes que te llevas como agente",
+      "format": "Carrusel",
+      "audience": "Agentes y aspirantes",
+      "brief": "5 láminas: libreta de cierre / escuchar / explicar / mejorar / seguir. Plauto con libreta, ejemplos concretos y espacio visual para que el lector se identifique. Sin promesas de ingresos ni leads.",
+      "flexible": ""
+    },
+    {
+      "day": 31,
+      "title": "Tu vida cambia: empieza por una pregunta",
+      "format": "Video",
+      "audience": "Clientes y comunidad",
+      "brief": "25–30 s: calendario 2026→2027 / familia, hogar, proyecto / Plauto saluda / seguir. Cierre optimista y sobrio, texto legible, sin destellos rápidos.",
+      "flexible": ""
+    }
+  ]
+}

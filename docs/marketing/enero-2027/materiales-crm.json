@@ -1,0 +1,218 @@
+[
+  {
+    "post_id": "taiico-organico-2027-01-01-facebook",
+    "asset_id": "c60822e5-93f1-52bb-8ef5-f2abc824fe2f",
+    "asset_type": "image",
+    "filename": "artes/01-primer-paso.png",
+    "sha256": "8fbac13f4419031b64e6efc0a1fd5a73ded56165675c179d8fe210cf956a2e45",
+    "revision": 2,
+    "planned_at": "2027-01-01T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-01-instagram",
+    "asset_id": "c60822e5-93f1-52bb-8ef5-f2abc824fe2f",
+    "asset_type": "image",
+    "filename": "artes/01-primer-paso.png",
+    "sha256": "8fbac13f4419031b64e6efc0a1fd5a73ded56165675c179d8fe210cf956a2e45",
+    "revision": 2,
+    "planned_at": "2027-01-02T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-02-facebook",
+    "asset_id": "147b49ce-00bb-55ea-a15d-794137098d79",
+    "asset_type": "image",
+    "filename": "artes/02-reyes.png",
+    "sha256": "bd25913500cbfc5bd9ac1a16438b0a3fb59373a6cb9a342623b8f818abce2ab2",
+    "revision": 2,
+    "planned_at": "2027-01-05T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-02-instagram",
+    "asset_id": "147b49ce-00bb-55ea-a15d-794137098d79",
+    "asset_type": "image",
+    "filename": "artes/02-reyes.png",
+    "sha256": "bd25913500cbfc5bd9ac1a16438b0a3fb59373a6cb9a342623b8f818abce2ab2",
+    "revision": 2,
+    "planned_at": "2027-01-06T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-03-facebook",
+    "asset_id": "3b067bdc-f8a6-57db-bdf8-8fe28ba22a5e",
+    "asset_type": "video",
+    "filename": "videos-con-voz/03-compromisos-voz-v2.mp4",
+    "sha256": "3ab26005bd838d2017234c7876382210a50ed0761361a65321250bbabbc0b30a",
+    "revision": 3,
+    "planned_at": "2027-01-08T12:00:00-06:00",
+    "status": "revision",
+    "duration": 27.333333333333332,
+    "audio": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-03-instagram",
+    "asset_id": "3b067bdc-f8a6-57db-bdf8-8fe28ba22a5e",
+    "asset_type": "video",
+    "filename": "videos-con-voz/03-compromisos-voz-v2.mp4",
+    "sha256": "3ab26005bd838d2017234c7876382210a50ed0761361a65321250bbabbc0b30a",
+    "revision": 3,
+    "planned_at": "2027-01-09T12:00:00-06:00",
+    "status": "revision",
+    "duration": 27.333333333333332,
+    "audio": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-04-facebook",
+    "asset_id": "b9199e3b-162a-5cbd-bc38-842e7f6898a6",
+    "asset_type": "video",
+    "filename": "videos-con-voz/04-ser-agente-voz-v2.mp4",
+    "sha256": "2f2643b73e24cb51145ccfbdb3ab8451e3bae047c68792e7f2b5133fd99cce51",
+    "revision": 3,
+    "planned_at": "2027-01-11T12:00:00-06:00",
+    "status": "revision",
+    "duration": 28.25,
+    "audio": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-04-instagram",
+    "asset_id": "b9199e3b-162a-5cbd-bc38-842e7f6898a6",
+    "asset_type": "video",
+    "filename": "videos-con-voz/04-ser-agente-voz-v2.mp4",
+    "sha256": "2f2643b73e24cb51145ccfbdb3ab8451e3bae047c68792e7f2b5133fd99cce51",
+    "revision": 3,
+    "planned_at": "2027-01-12T12:00:00-06:00",
+    "status": "revision",
+    "duration": 28.25,
+    "audio": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-05-facebook",
+    "asset_id": "b1247552-e69a-5458-884d-2d38e4cd4622",
+    "asset_type": "image",
+    "filename": "artes/05-compara.png",
+    "sha256": "27ba1daedfc6a2f36cb3b847569a58f165c697d8119008f557195d8628d5d71a",
+    "revision": 2,
+    "planned_at": "2027-01-14T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-05-instagram",
+    "asset_id": "b1247552-e69a-5458-884d-2d38e4cd4622",
+    "asset_type": "image",
+    "filename": "artes/05-compara.png",
+    "sha256": "27ba1daedfc6a2f36cb3b847569a58f165c697d8119008f557195d8628d5d71a",
+    "revision": 2,
+    "planned_at": "2027-01-15T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-06-facebook",
+    "asset_id": "dc72f0e2-54e5-561b-adf3-13aeb9b9a7bf",
+    "asset_type": "image",
+    "filename": "artes/06-escuchar.png",
+    "sha256": "66220f31b01d1c7a22a9a9cddc59e439981848cdc1a5754be58872656501a251",
+    "revision": 2,
+    "planned_at": "2027-01-17T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-06-instagram",
+    "asset_id": "dc72f0e2-54e5-561b-adf3-13aeb9b9a7bf",
+    "asset_type": "image",
+    "filename": "artes/06-escuchar.png",
+    "sha256": "66220f31b01d1c7a22a9a9cddc59e439981848cdc1a5754be58872656501a251",
+    "revision": 2,
+    "planned_at": "2027-01-18T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-07-facebook",
+    "asset_id": "b7a9ddf0-c97f-5d48-991b-e4529a3667da",
+    "asset_type": "video",
+    "filename": "videos-con-voz/07-carpeta-voz-v2.mp4",
+    "sha256": "16810b11f69f0572b9be51bd7e1eccfedc2d8f657c92f81f09917a1c30c5f151",
+    "revision": 3,
+    "planned_at": "2027-01-20T12:00:00-06:00",
+    "status": "revision",
+    "duration": 26.541666666666668,
+    "audio": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-07-instagram",
+    "asset_id": "b7a9ddf0-c97f-5d48-991b-e4529a3667da",
+    "asset_type": "video",
+    "filename": "videos-con-voz/07-carpeta-voz-v2.mp4",
+    "sha256": "16810b11f69f0572b9be51bd7e1eccfedc2d8f657c92f81f09917a1c30c5f151",
+    "revision": 3,
+    "planned_at": "2027-01-21T12:00:00-06:00",
+    "status": "revision",
+    "duration": 26.541666666666668,
+    "audio": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-08-facebook",
+    "asset_id": "7cf155a5-282e-5352-9d52-3d2d381a59ed",
+    "asset_type": "image",
+    "filename": "artes/08-educacion.png",
+    "sha256": "28577ed26f77bfb626ae85f12df50696bde21d8a21a429226e27628484c45d01",
+    "revision": 2,
+    "planned_at": "2027-01-24T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-08-instagram",
+    "asset_id": "7cf155a5-282e-5352-9d52-3d2d381a59ed",
+    "asset_type": "image",
+    "filename": "artes/08-educacion.png",
+    "sha256": "28577ed26f77bfb626ae85f12df50696bde21d8a21a429226e27628484c45d01",
+    "revision": 2,
+    "planned_at": "2027-01-24T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-09-facebook",
+    "asset_id": "355a6c50-ed50-5351-9b98-6b8a47a1067a",
+    "asset_type": "video",
+    "filename": "videos-con-voz/09-seguimiento-voz-v2.mp4",
+    "sha256": "a284d95a14898154dee6d8d08e8178a71eebec2644fb222e79897645fe3e5262",
+    "revision": 3,
+    "planned_at": "2027-01-27T12:00:00-06:00",
+    "status": "revision",
+    "duration": 28.125,
+    "audio": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-09-instagram",
+    "asset_id": "355a6c50-ed50-5351-9b98-6b8a47a1067a",
+    "asset_type": "video",
+    "filename": "videos-con-voz/09-seguimiento-voz-v2.mp4",
+    "sha256": "a284d95a14898154dee6d8d08e8178a71eebec2644fb222e79897645fe3e5262",
+    "revision": 3,
+    "planned_at": "2027-01-28T12:00:00-06:00",
+    "status": "revision",
+    "duration": 28.125,
+    "audio": "Paulina (es_MX), macOS say, 163 palabras/minuto, igual al piloto"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-10-facebook",
+    "asset_id": "cde3fc71-3bf4-5a9c-b00f-9d0b70cc517a",
+    "asset_type": "image",
+    "filename": "artes/10-aprendizaje.png",
+    "sha256": "ed27612dcafb51298bdbff7e8a07c071bb3e5cb4cbc8c9abdd8fddbf70707930",
+    "revision": 2,
+    "planned_at": "2027-01-30T12:00:00-06:00",
+    "status": "revision"
+  },
+  {
+    "post_id": "taiico-organico-2027-01-10-instagram",
+    "asset_id": "cde3fc71-3bf4-5a9c-b00f-9d0b70cc517a",
+    "asset_type": "image",
+    "filename": "artes/10-aprendizaje.png",
+    "sha256": "ed27612dcafb51298bdbff7e8a07c071bb3e5cb4cbc8c9abdd8fddbf70707930",
+    "revision": 2,
+    "planned_at": "2027-01-31T12:00:00-06:00",
+    "status": "revision"
+  }
+]

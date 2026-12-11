@@ -1,0 +1,38 @@
+[
+  {
+    "file": "03-compromisos-voz-v2.mp4",
+    "duration": 27.36,
+    "audio": "AAC",
+    "mean_db": -18.2,
+    "peak_db": -2.6,
+    "complete_decode": true,
+    "speech_padding_min_seconds": 0.717857142857143
+  },
+  {
+    "file": "04-ser-agente-voz-v2.mp4",
+    "duration": 28.27,
+    "audio": "AAC",
+    "mean_db": -17.8,
+    "peak_db": -2.9,
+    "complete_decode": true,
+    "speech_padding_min_seconds": 0.7134920634920636
+  },
+  {
+    "file": "07-carpeta-voz-v2.mp4",
+    "duration": 26.56,
+    "audio": "AAC",
+    "mean_db": -18.2,
+    "peak_db": -2.3,
+    "complete_decode": true,
+    "speech_padding_min_seconds": 0.7235600907029478
+  },
+  {
+    "file": "09-seguimiento-voz-v2.mp4",
+    "duration": 28.15,
+    "audio": "AAC",
+    "mean_db": -17.8,
+    "peak_db": -3.8,
+    "complete_decode": true,
+    "speech_padding_min_seconds": 0.7134920634920636
+  }
+]

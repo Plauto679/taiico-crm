@@ -1,0 +1,341 @@
+{
+  "campaign_id": "taiico-organico-2027-01",
+  "name": "Taiico · Enero 2027 · Empieza con claridad",
+  "objective": "Crecer en seguidores relevantes en México. 20 publicaciones de enero de 2027: 10 Facebook + 10 Instagram, a las 12:00 CDMX. Seis imágenes y cuatro videos narrados con Plauto, compartidos entre ambas redes. Materiales y copys cargados en revisión; sin aprobar ni programar. Videos con voz Paulina local, texto en pantalla y tiempos ajustados a la narración. Sin pauta, compras ni servicios nuevos de pago. CTA seguir a Taiico; captación comercial en una etapa posterior.",
+  "researched_at": "2026-12-09",
+  "sources": {
+    "reyes": "https://www.condusef.gob.mx/?idc=2366&idcat=3&p=contenido",
+    "enero": "https://revista.condusef.gob.mx/presupuesto/plan-de-vida-financiero/2020/01/no-dejes-para-manana-lo-que-puedes-prever-hoy/",
+    "educacion": "https://www.un.org/en/observances/education-day",
+    "actualidad": "https://trends.google.com/trending?geo=MX"
+  },
+  "policy": {
+    "cta": "Seguir a Taiico por un beneficio concreto. Sin landing comercial en esta fase ni botones falsos dentro del arte.",
+    "actualidad": "Google Trends México consultado 9 diciembre 2026: búsquedas actuales sobre inflación y estafa son pistas de seguimiento, no tendencias de enero ni evidencia de tendencias en Instagram. Validar país, fecha y fuente primaria 48–72 h antes de cerrar los espacios 14/15 y 20/21. No usar tragedias, polémicas ni noticias sin verificar. Todo cambio exige revisión; no alterar piezas aprobadas automáticamente.",
+    "produccion": "Plauto de public/plauto/plauto.png, azules #1D2F3E #283E63 #34587C #5996D1 y blanco. Imágenes con titular breve y contraste alto. Videos verticales 9:16, 20–30 s, una idea, gancho inicial, 4 escenas, movimiento de objetos y cierre seguir. Recursos propios, sin música comprada; no dar por gratuita una licencia sin verificarla.",
+    "video_gate": "El CRM reproduce los MP4 y su portada para revisión. La entrega REEL en Metricool debe validarse antes de enviar una pieza aprobada; no sustituir el MP4 por la portada.",
+    "deadlines": [
+      {
+        "fecha": "2026-12-18",
+        "entrega": "Artes/MP4/PNG alternativos para piezas 1–15 enero; copy y fuentes revisados."
+      },
+      {
+        "fecha": "2026-12-22",
+        "entrega": "Revisión de Alberto/Katia del primer bloque; correcciones antes del 28."
+      },
+      {
+        "fecha": "2026-12-28",
+        "entrega": "Programar únicamente primer bloque marcado Listo; guardar IDs y respuestas."
+      },
+      {
+        "fecha": "2027-01-08",
+        "entrega": "Artes del 17–31; revisar aprendizaje de primeros siete días."
+      },
+      {
+        "fecha": "2027-01-11",
+        "entrega": "Validar espacio flexible A y revisar segundo bloque."
+      },
+      {
+        "fecha": "2027-01-17",
+        "entrega": "Validar espacio flexible B antes de aprobación."
+      }
+    ],
+    "measurement": "Línea base al 31 diciembre por red. Revisar a 3 y 7 días alcance, interacciones/alcance, guardados y compartidos; retención y visitas al perfil solo si la fuente los ofrece. Seguidores netos semanales y de cierre. No atribuir seguidores o ventas a una pieza sin datos. Comparar formatos a igual antigüedad. Referencia exploratoria: Facebook agentes 12 noviembre, alcance 64 en copia Metricool de 9 diciembre; muestra pequeña, no pronóstico. No hay evidencia todavía de que video supere imagen para Taiico.",
+    "targets": "Metas de operación: 20/20 entregas aprobadas, cero duplicados, artes terminados antes de aprobación. Hipótesis de crecimiento: terminar enero con más seguidores netos en cada red que al 31 diciembre; ajustar objetivo numérico al conocer línea base, sin garantía."
+  },
+  "topics": [
+    {
+      "index": 1,
+      "facebook_day": 1,
+      "instagram_day": 2,
+      "title": "Un propósito que sí puedes empezar hoy",
+      "audience": "Familias",
+      "format": "Imagen",
+      "copy_base": "No necesitas resolver todo en enero. Empieza con una pregunta: ¿qué quiero cuidar mejor este año?\nPuede ser tu familia, tu hogar o un proyecto. Escribe una prioridad y una duda que quieras aclarar. Plauto te acompañará a aprender, paso a paso.",
+      "production": "Plauto abre una libreta de 2027. Titular: «Una prioridad. Un primer paso.» Tres iconos: familia, hogar, proyecto. CTA visible: «Sigue aprendiendo con Taiico»."
+    },
+    {
+      "index": 2,
+      "facebook_day": 5,
+      "instagram_day": 6,
+      "title": "Reyes: también se regala tiempo",
+      "audience": "Familias",
+      "format": "Imagen",
+      "copy_base": "La ilusión de Reyes también cabe en una tarde juntos. Antes de comprar, define cuánto puedes destinar y piensa en algo que puedan disfrutar en familia.\nUn juego, una historia o una comida compartida también pueden convertirse en un recuerdo.",
+      "production": "Plauto junto a una rosca y un juego de mesa, ambiente mexicano cálido. Titular: «Los recuerdos también son un regalo». Evitar asociar compra de seguro con obligación de cuidar a los hijos."
+    },
+    {
+      "index": 3,
+      "facebook_day": 8,
+      "instagram_day": 9,
+      "title": "Enero: haz visibles tus compromisos",
+      "audience": "Familias",
+      "format": "Video 25 s",
+      "copy_base": "¿Todo parece llegar al mismo tiempo en enero? Antes de tomar decisiones, reúne tus fechas y compromisos en un solo calendario.\nIncluye los pagos que ya conoces y las dudas que necesitas consultar. Si tienes una póliza, revisa también su vigencia y condiciones de pago.",
+      "production": "0–3 s: Plauto rodeado de papeles, «¿Todo llega en enero?». 3–10 s: los papeles se ordenan en calendario. 10–18 s: fechas, compromisos, dudas. 18–25 s: «Empieza por verlo claro. Sigue a Taiico». Texto en pantalla, subtítulos si hay voz. Alternativa PNG con tres tarjetas."
+    },
+    {
+      "index": 4,
+      "facebook_day": 11,
+      "instagram_day": 12,
+      "title": "¿Ser agente está en tus planes?",
+      "audience": "Agentes",
+      "format": "Video 25 s",
+      "copy_base": "Si estás explorando una nueva actividad profesional, empieza con preguntas: ¿qué preparación necesito?, ¿cómo es el trabajo diario?, ¿qué acompañamiento ofrece una promotoría?\nConocer el modelo y sus requisitos te ayuda a decidir con información. Ser agente también implica escuchar, aprender y dar seguimiento.",
+      "production": "0–3 s: «¿Nueva etapa profesional?». 3–17 s: Plauto abre tres puertas: preparación, trabajo diario, acompañamiento. 17–25 s: libreta y CTA seguir. No prometer ingresos, contratación ni oportunidades garantizadas. Alternativa PNG tres puertas."
+    },
+    {
+      "index": 5,
+      "facebook_day": 14,
+      "instagram_day": 15,
+      "title": "Un precio no cuenta toda la historia",
+      "audience": "Familias",
+      "format": "Imagen · flexible",
+      "copy_base": "Dos opciones pueden parecer iguales hasta que haces preguntas. Al revisar un seguro, pide que te expliquen qué cubre, qué excluye y qué pagos podrían corresponderte.\nLas condiciones cambian según el producto y la aseguradora. Entenderlas es parte de comparar.",
+      "production": "Plauto compara dos tarjetas sin marcas ni precios inventados. Titular: «Compara más que el precio». Tres etiquetas: coberturas, exclusiones, pagos. Espacio flexible A: revisar actualidad 11 enero; mantener esta alternativa si no hay noticia pertinente verificada."
+    },
+    {
+      "index": 6,
+      "facebook_day": 17,
+      "instagram_day": 18,
+      "title": "Agentes: una pregunta antes de explicar",
+      "audience": "Agentes",
+      "format": "Imagen",
+      "copy_base": "Antes de explicar un producto, prueba esta pregunta: «¿Qué te gustaría entender mejor?».\nEscucha sin interrumpir, explica con un ejemplo sencillo y comprueba si quedó alguna duda. Una conversación clara empieza por conocer a la persona.",
+      "production": "Plauto conversa con una persona adulta, ambas a la misma altura. Globo: «¿Qué te gustaría entender mejor?». Tres verbos: escuchar, explicar, comprobar. Sin datos de clientes reales."
+    },
+    {
+      "index": 7,
+      "facebook_day": 20,
+      "instagram_day": 21,
+      "title": "Tu carpeta de protección, a la mano",
+      "audience": "Familias",
+      "format": "Video 25 s · flexible",
+      "copy_base": "Cuando necesitas consultar tu seguro, ayuda saber dónde encontrar la información. Ubica tu póliza, su vigencia y los canales oficiales de atención de tu aseguradora.\nGuarda esos datos en un lugar seguro. Evita compartir documentos personales en comentarios públicos.",
+      "production": "0–3 s: «¿Dónde quedó tu póliza?». 3–17 s: Plauto organiza carpeta, calendario y contacto oficial. 17–25 s: «Ten tus datos a la mano. Sigue a Taiico». Documentos ficticios sin números ni datos personales. Espacio flexible B: revisar actualidad 17 enero; posible ángulo prevención de engaños solo con fuente vigente. Alternativa PNG carpeta."
+    },
+    {
+      "index": 8,
+      "facebook_day": 24,
+      "instagram_day": 24,
+      "title": "Aprender también es saber preguntar",
+      "audience": "Comunidad y agentes",
+      "format": "Imagen",
+      "copy_base": "En el Día Internacional de la Educación, celebramos algo sencillo: poder decir «no lo entiendo todavía».\nPedir otra explicación no es una molestia. Es una forma de aprender. En Taiico queremos conversar sobre protección con palabras claras.",
+      "production": "Plauto junto a una pizarra con «Preguntar también es aprender». 24 enero en ambas redes para conservar la efeméride. Sin usar un lema oficial de 2027 no confirmado."
+    },
+    {
+      "index": 9,
+      "facebook_day": 27,
+      "instagram_day": 28,
+      "title": "Agentes: seguimiento con permiso",
+      "audience": "Agentes",
+      "format": "Video 25 s",
+      "copy_base": "Dar seguimiento también es respetar el tiempo de la otra persona. Antes de volver a escribir, acuerda el canal, el momento y el motivo del contacto.\nUna frase útil: «¿Cuándo te vendría bien retomar esta duda?». Acompañar no significa insistir sin límite.",
+      "production": "0–3 s: notificaciones que se detienen, «¿Seguimiento o insistencia?». 3–18 s: Plauto elige canal, momento, motivo. 18–25 s: pregunta útil y CTA seguir. Conversación ficticia. Alternativa PNG tres acuerdos."
+    },
+    {
+      "index": 10,
+      "facebook_day": 30,
+      "instagram_day": 31,
+      "title": "Un aprendizaje para llevarte a febrero",
+      "audience": "Comunidad",
+      "format": "Imagen",
+      "copy_base": "Antes de cerrar enero, haz una pausa: ¿qué pregunta sobre protección pudiste aclarar y cuál te gustaría entender mejor?\nEste espacio crece con dudas reales. Puedes proponer un tema en comentarios, sin compartir datos de tu póliza ni información personal.",
+      "production": "Plauto guarda una tarjeta «Lo que aprendí» y abre otra «Mi siguiente pregunta». Cierre de serie, calendario enero→febrero. CTA principal seguir; comentario como invitación secundaria."
+    }
+  ],
+  "posts": [
+    {
+      "id": "taiico-organico-2027-01-01-facebook",
+      "copy": "No necesitas resolver todo en enero. Empieza con una pregunta: ¿qué quiero cuidar mejor este año?\nPuede ser tu familia, tu hogar o un proyecto. Escribe una prioridad y una duda que quieras aclarar. Plauto te acompañará a aprender, paso a paso.\n\nSigue a Taiico para entender tu protección, paso a paso.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-01T12:00:00-06:00",
+      "channel": "facebook",
+      "status": "revision",
+      "asset_id": "c60822e5-93f1-52bb-8ef5-f2abc824fe2f",
+      "revision": 2
+    },
+    {
+      "id": "taiico-organico-2027-01-01-instagram",
+      "copy": "No necesitas resolver todo en enero. Empieza con una pregunta: ¿qué quiero cuidar mejor este año?\nPuede ser tu familia, tu hogar o un proyecto. Escribe una prioridad y una duda que quieras aclarar. Plauto te acompañará a aprender, paso a paso.\n\nSigue a Taiico para entender tu protección, paso a paso. Toca nuestro nombre y pulsa «Seguir» en el perfil.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-02T12:00:00-06:00",
+      "channel": "instagram",
+      "status": "revision",
+      "asset_id": "c60822e5-93f1-52bb-8ef5-f2abc824fe2f",
+      "revision": 2
+    },
+    {
+      "id": "taiico-organico-2027-01-02-facebook",
+      "copy": "¿Por qué compartimos una rosca cada Día de Reyes? 👑\n\nAntes de elegir tu rebanada, descubre con Plauto la historia detrás de esta tradición, el significado de sus adornos y cómo se conecta con los tamales de febrero.\n\nUna historia para contar en la mesa y crear nuevos recuerdos en familia. 💙\n\nLee el artículo en nuestro blog:\nhttps://taiico.com/origen-rosca-de-reyes-tradicion-mexico/\n\nSigue a Taiico para descubrir más historias y aprender con Plauto.\n\n#Taiico #Plauto #RoscaDeReyes #TradicionesMexicanas",
+      "planned_at": "2027-01-05T12:00:00-06:00",
+      "channel": "facebook",
+      "status": "revision",
+      "asset_id": "147b49ce-00bb-55ea-a15d-794137098d79",
+      "revision": 4,
+      "landing_url": "https://taiico.com/origen-rosca-de-reyes-tradicion-mexico/"
+    },
+    {
+      "id": "taiico-organico-2027-01-02-instagram",
+      "copy": "Una rosca. Muchas historias. 👑💙\n\n¿Alguna vez te preguntaste de dónde viene la rosca de Reyes o qué significa encontrar el muñeco?\n\nPlauto te invita a descubrirlo en nuestro artículo «Origen de la rosca de Reyes: una tradición para compartir». Una lectura para llevar a la sobremesa de hoy.\n\n📖 Para leerlo, entra a taiico.com/blog y busca el artículo de la rosca de Reyes.\n\nLos recuerdos también son un regalo. Sigue a Taiico y continúa aprendiendo con Plauto.\n\n#Taiico #Plauto #RoscaDeReyes #DiaDeReyes #TradicionesMexicanas",
+      "planned_at": "2027-01-06T12:00:00-06:00",
+      "channel": "instagram",
+      "status": "revision",
+      "asset_id": "147b49ce-00bb-55ea-a15d-794137098d79",
+      "revision": 4,
+      "landing_url": "https://taiico.com/origen-rosca-de-reyes-tradicion-mexico/"
+    },
+    {
+      "id": "taiico-organico-2027-01-03-facebook",
+      "copy": "¿Todo parece llegar al mismo tiempo en enero? Antes de tomar decisiones, reúne tus fechas y compromisos en un solo calendario.\nIncluye los pagos que ya conoces y las dudas que necesitas consultar. Si tienes una póliza, revisa también su vigencia y condiciones de pago.\n\nSigue a Taiico para entender tu protección, paso a paso.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-08T12:00:00-06:00",
+      "channel": "facebook",
+      "status": "revision",
+      "asset_id": "3b067bdc-f8a6-57db-bdf8-8fe28ba22a5e",
+      "revision": 3
+    },
+    {
+      "id": "taiico-organico-2027-01-03-instagram",
+      "copy": "¿Todo parece llegar al mismo tiempo en enero? Antes de tomar decisiones, reúne tus fechas y compromisos en un solo calendario.\nIncluye los pagos que ya conoces y las dudas que necesitas consultar. Si tienes una póliza, revisa también su vigencia y condiciones de pago.\n\nSigue a Taiico para entender tu protección, paso a paso. Toca nuestro nombre y pulsa «Seguir» en el perfil.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-09T12:00:00-06:00",
+      "channel": "instagram",
+      "status": "revision",
+      "asset_id": "3b067bdc-f8a6-57db-bdf8-8fe28ba22a5e",
+      "revision": 3
+    },
+    {
+      "id": "taiico-organico-2027-01-04-facebook",
+      "copy": "Si estás explorando una nueva actividad profesional, empieza con preguntas: ¿qué preparación necesito?, ¿cómo es el trabajo diario?, ¿qué acompañamiento ofrece una promotoría?\nConocer el modelo y sus requisitos te ayuda a decidir con información. Ser agente también implica escuchar, aprender y dar seguimiento.\n\nSigue a Taiico para aprender sobre asesoría y desarrollo como agente.\n#Taiico #Plauto #AgentesDeSeguros",
+      "planned_at": "2027-01-11T12:00:00-06:00",
+      "channel": "facebook",
+      "status": "revision",
+      "asset_id": "b9199e3b-162a-5cbd-bc38-842e7f6898a6",
+      "revision": 3
+    },
+    {
+      "id": "taiico-organico-2027-01-04-instagram",
+      "copy": "Si estás explorando una nueva actividad profesional, empieza con preguntas: ¿qué preparación necesito?, ¿cómo es el trabajo diario?, ¿qué acompañamiento ofrece una promotoría?\nConocer el modelo y sus requisitos te ayuda a decidir con información. Ser agente también implica escuchar, aprender y dar seguimiento.\n\nSigue a Taiico para aprender sobre asesoría y desarrollo como agente. Toca nuestro nombre y pulsa «Seguir» en el perfil.\n#Taiico #Plauto #AgentesDeSeguros",
+      "planned_at": "2027-01-12T12:00:00-06:00",
+      "channel": "instagram",
+      "status": "revision",
+      "asset_id": "b9199e3b-162a-5cbd-bc38-842e7f6898a6",
+      "revision": 3
+    },
+    {
+      "id": "taiico-organico-2027-01-05-facebook",
+      "copy": "Dos opciones pueden parecer iguales hasta que haces preguntas. Al revisar un seguro, pide que te expliquen qué cubre, qué excluye y qué pagos podrían corresponderte.\nLas condiciones cambian según el producto y la aseguradora. Entenderlas es parte de comparar.\n\nSigue a Taiico para entender tu protección, paso a paso.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-14T12:00:00-06:00",
+      "channel": "facebook",
+      "status": "revision",
+      "asset_id": "b1247552-e69a-5458-884d-2d38e4cd4622",
+      "revision": 2
+    },
+    {
+      "id": "taiico-organico-2027-01-05-instagram",
+      "copy": "Dos opciones pueden parecer iguales hasta que haces preguntas. Al revisar un seguro, pide que te expliquen qué cubre, qué excluye y qué pagos podrían corresponderte.\nLas condiciones cambian según el producto y la aseguradora. Entenderlas es parte de comparar.\n\nSigue a Taiico para entender tu protección, paso a paso. Toca nuestro nombre y pulsa «Seguir» en el perfil.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-15T12:00:00-06:00",
+      "channel": "instagram",
+      "status": "revision",
+      "asset_id": "b1247552-e69a-5458-884d-2d38e4cd4622",
+      "revision": 2
+    },
+    {
+      "id": "taiico-organico-2027-01-06-facebook",
+      "copy": "Antes de explicar un producto, prueba esta pregunta: «¿Qué te gustaría entender mejor?».\nEscucha sin interrumpir, explica con un ejemplo sencillo y comprueba si quedó alguna duda. Una conversación clara empieza por conocer a la persona.\n\nSigue a Taiico para aprender sobre asesoría y desarrollo como agente.\n#Taiico #Plauto #AgentesDeSeguros",
+      "planned_at": "2027-01-17T12:00:00-06:00",
+      "channel": "facebook",
+      "status": "revision",
+      "asset_id": "dc72f0e2-54e5-561b-adf3-13aeb9b9a7bf",
+      "revision": 2
+    },
+    {
+      "id": "taiico-organico-2027-01-06-instagram",
+      "copy": "Antes de explicar un producto, prueba esta pregunta: «¿Qué te gustaría entender mejor?».\nEscucha sin interrumpir, explica con un ejemplo sencillo y comprueba si quedó alguna duda. Una conversación clara empieza por conocer a la persona.\n\nSigue a Taiico para aprender sobre asesoría y desarrollo como agente. Toca nuestro nombre y pulsa «Seguir» en el perfil.\n#Taiico #Plauto #AgentesDeSeguros",
+      "planned_at": "2027-01-18T12:00:00-06:00",
+      "channel": "instagram",
+      "status": "revision",
+      "asset_id": "dc72f0e2-54e5-561b-adf3-13aeb9b9a7bf",
+      "revision": 2
+    },
+    {
+      "id": "taiico-organico-2027-01-07-facebook",
+      "copy": "Cuando necesitas consultar tu seguro, ayuda saber dónde encontrar la información. Ubica tu póliza, su vigencia y los canales oficiales de atención de tu aseguradora.\nGuarda esos datos en un lugar seguro. Evita compartir documentos personales en comentarios públicos.\n\nSigue a Taiico para entender tu protección, paso a paso.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-20T12:00:00-06:00",
+      "channel": "facebook",
+      "status": "revision",
+      "asset_id": "b7a9ddf0-c97f-5d48-991b-e4529a3667da",
+      "revision": 3
+    },
+    {
+      "id": "taiico-organico-2027-01-07-instagram",
+      "copy": "Cuando necesitas consultar tu seguro, ayuda saber dónde encontrar la información. Ubica tu póliza, su vigencia y los canales oficiales de atención de tu aseguradora.\nGuarda esos datos en un lugar seguro. Evita compartir documentos personales en comentarios públicos.\n\nSigue a Taiico para entender tu protección, paso a paso. Toca nuestro nombre y pulsa «Seguir» en el perfil.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-21T12:00:00-06:00",
+      "channel": "instagram",
+      "status": "revision",
+      "asset_id": "b7a9ddf0-c97f-5d48-991b-e4529a3667da",
+      "revision": 3
+    },
+    {
+      "id": "taiico-organico-2027-01-08-facebook",
+      "copy": "En el Día Internacional de la Educación, celebramos algo sencillo: poder decir «no lo entiendo todavía».\nPedir otra explicación no es una molestia. Es una forma de aprender. En Taiico queremos conversar sobre protección con palabras claras.\n\nSigue a Taiico para entender tu protección, paso a paso.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-24T12:00:00-06:00",
+      "channel": "facebook",
+      "status": "revision",
+      "asset_id": "7cf155a5-282e-5352-9d52-3d2d381a59ed",
+      "revision": 2
+    },
+    {
+      "id": "taiico-organico-2027-01-08-instagram",
+      "copy": "En el Día Internacional de la Educación, celebramos algo sencillo: poder decir «no lo entiendo todavía».\nPedir otra explicación no es una molestia. Es una forma de aprender. En Taiico queremos conversar sobre protección con palabras claras.\n\nSigue a Taiico para entender tu protección, paso a paso. Toca nuestro nombre y pulsa «Seguir» en el perfil.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-24T12:00:00-06:00",
+      "channel": "instagram",
+      "status": "revision",
+      "asset_id": "7cf155a5-282e-5352-9d52-3d2d381a59ed",
+      "revision": 2
+    },
+    {
+      "id": "taiico-organico-2027-01-09-facebook",
+      "copy": "Dar seguimiento también es respetar el tiempo de la otra persona. Antes de volver a escribir, acuerda el canal, el momento y el motivo del contacto.\nUna frase útil: «¿Cuándo te vendría bien retomar esta duda?». Acompañar no significa insistir sin límite.\n\nSigue a Taiico para aprender sobre asesoría y desarrollo como agente.\n#Taiico #Plauto #AgentesDeSeguros",
+      "planned_at": "2027-01-27T12:00:00-06:00",
+      "channel": "facebook",
+      "status": "revision",
+      "asset_id": "355a6c50-ed50-5351-9b98-6b8a47a1067a",
+      "revision": 3
+    },
+    {
+      "id": "taiico-organico-2027-01-09-instagram",
+      "copy": "Dar seguimiento también es respetar el tiempo de la otra persona. Antes de volver a escribir, acuerda el canal, el momento y el motivo del contacto.\nUna frase útil: «¿Cuándo te vendría bien retomar esta duda?». Acompañar no significa insistir sin límite.\n\nSigue a Taiico para aprender sobre asesoría y desarrollo como agente. Toca nuestro nombre y pulsa «Seguir» en el perfil.\n#Taiico #Plauto #AgentesDeSeguros",
+      "planned_at": "2027-01-28T12:00:00-06:00",
+      "channel": "instagram",
+      "status": "revision",
+      "asset_id": "355a6c50-ed50-5351-9b98-6b8a47a1067a",
+      "revision": 3
+    },
+    {
+      "id": "taiico-organico-2027-01-10-facebook",
+      "copy": "Antes de cerrar enero, haz una pausa: ¿qué pregunta sobre protección pudiste aclarar y cuál te gustaría entender mejor?\nEste espacio crece con dudas reales. Puedes proponer un tema en comentarios, sin compartir datos de tu póliza ni información personal.\n\nSigue a Taiico para entender tu protección, paso a paso.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-30T12:00:00-06:00",
+      "channel": "facebook",
+      "status": "revision",
+      "asset_id": "cde3fc71-3bf4-5a9c-b00f-9d0b70cc517a",
+      "revision": 2
+    },
+    {
+      "id": "taiico-organico-2027-01-10-instagram",
+      "copy": "Antes de cerrar enero, haz una pausa: ¿qué pregunta sobre protección pudiste aclarar y cuál te gustaría entender mejor?\nEste espacio crece con dudas reales. Puedes proponer un tema en comentarios, sin compartir datos de tu póliza ni información personal.\n\nSigue a Taiico para entender tu protección, paso a paso. Toca nuestro nombre y pulsa «Seguir» en el perfil.\n#Taiico #Plauto #EmpiezaConClaridad",
+      "planned_at": "2027-01-31T12:00:00-06:00",
+      "channel": "instagram",
+      "status": "revision",
+      "asset_id": "cde3fc71-3bf4-5a9c-b00f-9d0b70cc517a",
+      "revision": 2
+    }
+  ],
+  "production_status": {
+    "date": "2026-12-09T19:17:39.161177+00:00",
+    "images": 6,
+    "videos": 4,
+    "posts": 20,
+    "status": "revision",
+    "published": false,
+    "video_audio": "Voz Paulina local (es_MX), sin música; escenas sincronizadas."
+  }
+}
