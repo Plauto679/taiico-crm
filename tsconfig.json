@@ -140,7 +140,9 @@
     ".next-collection-followup-20261211/types/**/*.ts",
     ".next-collection-followup-20261211/dev/types/**/*.ts",
     ".next-collection-vida-scope-20261211/types/**/*.ts",
-    ".next-collection-vida-scope-20261211/dev/types/**/*.ts"
+    ".next-collection-vida-scope-20261211/dev/types/**/*.ts",
+    ".next-collection-metlife-filters-20261211/types/**/*.ts",
+    ".next-collection-metlife-filters-20261211/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"
