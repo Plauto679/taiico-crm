@@ -10,6 +10,7 @@ import {
   exportMovements, exportRecurringMovements, getBudgets, getCashFlow, getFinanceOverview, getInvoiceSuggestions, getInvoices, getMovements, getRecurring, getRules,
   matchInvoice, previewIngestion, previewRule, publishIngestion, revertRule, scanInvoices, syncSources, updateMovement, upsertBudget,
 } from '@/modules/finanzas/service';
+import { StatementList } from './StatementList';
 
 const TABS = ['Resumen', 'Movimientos', 'Recurrentes', 'Facturas', 'Flujo y presupuesto', 'Clasificación'] as const;
 type Tab = typeof TABS[number];
@@ -132,7 +133,12 @@ function Summary({ overview, scopedPeriod, onSync }: { overview: FinanceOverview
     </div>
     <div className="grid gap-4 xl:grid-cols-[2fr,1fr]">
       <section className="rounded-xl border border-slate-200 p-4"><h2 className="font-bold">Entradas y salidas</h2>{overview.monthly.length ? <div className="mt-4 h-72"><ResponsiveContainer width="100%" height="100%"><AreaChart data={overview.monthly}><defs><linearGradient id="income" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#059669" stopOpacity={.35}/><stop offset="95%" stopColor="#059669" stopOpacity={0}/></linearGradient></defs><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="month" /><YAxis /><Tooltip formatter={(value) => money.format(Number(value))} /><Area type="monotone" dataKey="entries" name="Entradas" stroke="#059669" fill="url(#income)" /><Area type="monotone" dataKey="exits" name="Salidas" stroke="#dc2626" fill="#fecaca" /></AreaChart></ResponsiveContainer></div> : <Empty>Sin movimientos indexados para graficar.</Empty>}</section>
-      <section className="rounded-xl border border-slate-200 p-4"><div className="flex items-center justify-between"><h2 className="font-bold">Fuentes</h2><button onClick={onSync} className="text-xs font-bold text-emerald-700 hover:underline">Sincronizar</button></div><div className="mt-3 space-y-2">{overview.sources.length ? overview.sources.map((source) => <div key={source.key} className="rounded-lg bg-slate-50 p-3"><div className="flex items-center justify-between"><span className="font-semibold">{source.company} · {source.bank}</span><span className={`h-2.5 w-2.5 rounded-full ${source.available ? 'bg-emerald-500' : 'bg-amber-500'}`} /></div><p className="mt-1 text-xs text-slate-500">{source.available ? `${source.row_count} movimientos · ${source.last_synced_at ? dateFormat.format(new Date(source.last_synced_at)) : 'pendiente de sincronizar'}` : source.error || 'Fuente no disponible'}</p></div>) : <p className="text-sm text-slate-500">Pulsa Sincronizar para registrar el estado de las fuentes.</p>}</div></section>
+      <section className="rounded-xl border border-slate-200 p-4"><div className="flex items-center justify-between"><h2 className="font-bold">Estados de cuenta</h2>
+        <button onClick={onSync} className="text-xs font-bold text-emerald-700 hover:underline">Sincronizar</button>
+      </div>
+      <p className="mb-3 mt-1 text-xs text-slate-500">Último periodo registrado, sin filtro de fechas.</p>
+      {overview.sources.length ? <StatementList sources={overview.sources} /> : <p className="text-sm text-slate-500">Sin fuentes para estos filtros.</p>}
+      </section>
     </div>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><Kpi label={`Entradas ${periodLabel}`} value={money.format(k.entries_month)} /><Kpi label={`Salidas ${periodLabel}`} value={money.format(k.exits_month)} /><Kpi label={`Impuestos ${periodLabel}`} value={money.format(k.tax_month)} /><Kpi label="Compromisos futuros" value={money.format(k.future_commitments)} /></div>
   </div>;

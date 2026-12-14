@@ -17,6 +17,15 @@ class DashboardTests(unittest.TestCase):
         self.profile=AccessProfile('owner@example.com','admin',tuple(PROMOTORIAS),'',(),{m:('operacion' if m=='carga_bases' else 'lectura') for m in ['dashboards','renovaciones','pendientes','campanas','mails_automaticos','carga_bases','cobranza']})
     def tearDown(self):self.patcher.stop();self.engine.dispose()
 
+    def test_statement_widget_requires_finance_and_separates_bbva_sources(self):
+        with self.assertRaises(HTTPException):
+            service.get_widget('finance', self.profile)
+        profile = replace(self.profile, module_permissions={'dashboards': 'lectura', 'finanzas': 'lectura'})
+        self.assertEqual(service.preferences(profile)['selected'], ['finance'])
+        sources = service.get_widget('finance', profile)['statements']
+        self.assertEqual({s['key'] for s in sources}, {'tla_amex', 'tla_bbva', 'tla_banorte', 'ts_bbva'})
+        self.assertTrue(all(s['statement_period'] is None and 'error' not in s for s in sources))
+
     def test_personal_order_persists_without_changing_other_user(self):
         service.save_layout(service.Layout(widgets=['campaigns','renewals']),self.profile)
         self.assertEqual(service.preferences(self.profile)['selected'],['campaigns','renewals'])

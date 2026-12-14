@@ -3,7 +3,7 @@ import { fetchFromApi } from '@/lib/api';
 export type Company = 'CONSOLIDADO' | 'TLA' | 'TS';
 export type FinanceCategories = Record<string, string[]>;
 export type FinanceFilters = { bank?: string; startDate?: string; endDate?: string };
-export type FinanceSource = { key: string; company: string; bank: string; available: boolean; row_count: number; last_modified_at: string | null; last_synced_at: string | null; error?: string | null };
+export type FinanceSource = { statement_period: string | null; last_operation_date: string | null; statement_published_at: string | null; key: string; company: string; bank: string; available: boolean; row_count: number; last_modified_at: string | null; last_synced_at: string | null; error?: string | null };
 export type MonthlyPoint = { month: string; entries: number; exits: number; net: number };
 export type FinanceOverview = {
   company: Company; as_of: string;

@@ -618,6 +618,48 @@ def _movement_scope(query, company: str = "CONSOLIDADO", bank: str = "", start_d
     return query
 
 
+def statement_sources(db, company: str = "CONSOLIDADO", bank: str = "") -> list[dict]:
+    """Latest indexed statements, independent of the reporting date range."""
+    keys = [key for key in FINANCE_SOURCE_PATHS
+            if (company == "CONSOLIDADO" or SOURCE_META[key][0] == company)
+            and (not bank or SOURCE_META[key][1] == _canonical_bank(bank))]
+    states = {row.key: row for row in db.query(FinanceSourceState).filter(FinanceSourceState.key.in_(keys))}
+    movement = FinanceMovement
+    periods = (db.query(movement.source_key, movement.statement_period, func.max(movement.operation_date))
+               .filter(movement.source_key.in_(keys))
+               .group_by(movement.source_key, movement.statement_period))
+    latest = {}
+    for key, period, last_date in periods:
+        # Legacy histories may only have an operation date.
+        valid = bool(re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", period or ""))
+        month = period if valid else last_date.strftime("%Y-%m")
+        latest[key] = max(latest.get(key, ("", date.min, False)), (month, last_date, valid))
+
+    # Publications use the normalized monthly CSV name, even for PDF statements.
+    ingestion = FinanceIngestion
+    publications = {
+        (key, filename): published for key, filename, published in
+        db.query(ingestion.source_key, ingestion.filename, func.max(ingestion.published_at))
+        .filter(ingestion.source_key.in_(keys), ingestion.status == "publicada")
+        .group_by(ingestion.source_key, ingestion.filename)
+    }
+    result = []
+    for key in keys:
+        entity, institution = SOURCE_META[key]
+        source = _serialize_source(states[key]) if key in states else {
+            "key": key, "company": entity, "bank": institution, "available": False,
+            "row_count": 0, "last_modified_at": None, "last_synced_at": None, "error": None,
+        }
+        month, last_date, stated = latest.get(key, (None, None, False))
+        published = publications.get((key, Path(_statement_source_filename(key, month)).name)) if stated else None
+        result.append({
+            **source, "statement_period": month if stated else None,
+            "last_operation_date": last_date.isoformat() if last_date else None,
+            "statement_published_at": published.isoformat() + "Z" if published else None,
+        })
+    return result
+
+
 def overview(company: str = "CONSOLIDADO", bank: str = "", start_date: date | None = None, end_date: date | None = None) -> dict[str, object]:
     db = SessionLocal()
     try:
@@ -642,12 +684,7 @@ def overview(company: str = "CONSOLIDADO", bank: str = "", start_date: date | No
         projections = db.query(FinanceProjection).filter(FinanceProjection.status == "activa", FinanceProjection.due_date >= today)
         if company != "CONSOLIDADO": projections = projections.filter(FinanceProjection.company == company)
         projected = sum((row.amount for row in projections.all()), Decimal("0"))
-        source_query = db.query(FinanceSourceState)
-        if company != "CONSOLIDADO":
-            source_query = source_query.filter(FinanceSourceState.company == company)
-        if bank:
-            source_query = source_query.filter(FinanceSourceState.bank == bank)
-        sources = source_query.order_by(FinanceSourceState.company, FinanceSourceState.bank).all()
+        sources = statement_sources(db, company, bank)
         return {
             "company": company,
             "as_of": datetime.utcnow().isoformat(),
@@ -659,7 +696,7 @@ def overview(company: str = "CONSOLIDADO", bank: str = "", start_date: date | No
                 "tax_month": float(tax_total), "future_commitments": float(projected),
             },
             "monthly": _monthly_series(movements),
-            "sources": [_serialize_source(item) for item in sources],
+            "sources": sources,
         }
     finally:
         db.close()

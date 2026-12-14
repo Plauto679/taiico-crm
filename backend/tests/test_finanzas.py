@@ -194,6 +194,10 @@ class FinanceModuleTests(unittest.TestCase):
         with patch.object(finanzas, "download_drive_file_bytes", side_effect=lambda _file_id: current["content"]), patch.object(finanzas, "_update_drive_csv", side_effect=update_drive):
             result = finanzas.publish_ingestion(preview["ingestion_id"], profile)
 
+        source = finanzas.overview(end_date=date(2026, 6, 30))["sources"][0]
+        self.assertEqual(source["statement_period"], "2026-08")
+        self.assertEqual(source["last_operation_date"], "2026-08-27")
+        self.assertTrue(source["statement_published_at"].endswith("Z"))
         published = finanzas.parse_canonical_csv(current["content"])
         self.assertTrue(result["success"])
         self.assertEqual(result["published_rows"], 3)
@@ -217,6 +221,10 @@ class FinanceModuleTests(unittest.TestCase):
         with patch.object(finanzas, "download_drive_file_bytes", side_effect=lambda _file_id: current["content"]), patch.object(finanzas, "_update_drive_csv", side_effect=update_drive):
             finanzas.publish_ingestion(preview["ingestion_id"], profile)
             result = finanzas.revert_ingestion(preview["ingestion_id"], profile)
+
+        source = finanzas.overview()["sources"][0]
+        self.assertIsNone(source["statement_published_at"])
+        self.assertEqual(source["last_operation_date"], "2026-08-01")
 
         self.assertTrue(result["success"])
         self.assertEqual(
