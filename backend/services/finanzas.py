@@ -276,7 +276,7 @@ def _statement_source_filename(source_key: str, statement_month: str, extension:
     return f"{folder}/{bank_name} {statement_month}{extension}"
 
 
-def _normalize_statement_source(source_key: str, rows: list[dict[str, object]]) -> str:
+def _normalize_statement_source(source_key: str, rows: list[dict[str, object]], *, amex_export: bool = False) -> str:
     if not rows:
         raise ValueError("El CSV no contiene movimientos")
     company, bank = SOURCE_META[source_key]
@@ -286,7 +286,16 @@ def _normalize_statement_source(source_key: str, rows: list[dict[str, object]]) 
     if source_key == "tla_amex":
         first, last = min(dates), max(dates)
         span = (last - first).days
-        if span > 45:
+        single_cycle = span <= 45
+        if not single_cycle and amex_export:
+            # AMEX can date a credit back to the original transaction. Only
+            # corroborate the cycle when every second date fits one month
+            # ending in the same closing month. Keep both dates and IDs intact.
+            purchases = [row["settlement_date"] for row in rows]
+            if (all(purchases) and (max(purchases) - min(purchases)).days <= 31
+                    and max(purchases).strftime("%Y-%m") == last.strftime("%Y-%m")):
+                single_cycle = True
+        if not single_cycle:
             raise ValueError(
                 f"AMEX: la columna Fecha va del {first:%d/%m/%Y} al {last:%d/%m/%Y} "
                 f"({span} días de diferencia, máximo 45). "
@@ -383,7 +392,7 @@ def parse_amex_monthly_csv(content: bytes, *, filename: str = "estado.csv") -> l
             "statement_period": "",
             "source_filename": "", "source_page": None, "source_hash": source_hash,
         })
-    _normalize_statement_source("tla_amex", rows)
+    _normalize_statement_source("tla_amex", rows, amex_export=True)
     return rows
 
 

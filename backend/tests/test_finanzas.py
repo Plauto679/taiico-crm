@@ -112,6 +112,22 @@ class FinanceModuleTests(unittest.TestCase):
         self.assertEqual({row["statement_period"] for row in rows}, {"2026-11"})
         self.assertEqual(rows[0]["settlement_date"], date(2026, 9, 12))
 
+    def test_amex_backdated_credit_requires_a_complete_consistent_second_date_range(self):
+        content = (
+            "Fecha,Fecha de Compra,Descripción,Titular de la Tarjeta,Cuenta,Importe\n"
+            "27 Nov 2026,27 Nov 2026,CARGO A,A,-4006,100\n"
+            "27 Oct 2026,28 Oct 2026,CARGO B,A,-4006,200\n"
+            "12 Oct 2026,03 Nov 2026,ABONO,A,-4006,-50\n"
+        ).encode()
+        rows = finanzas.parse_ingestion_csv("tla_amex", content)
+        self.assertEqual({row["statement_period"] for row in rows}, {"2026-11"})
+        self.assertEqual(rows[-1]["operation_date"], date(2026, 10, 12))
+        self.assertEqual(rows[-1]["settlement_date"], date(2026, 11, 3))
+        self.assertEqual(rows[-1]["net_amount"], 50)
+        for replacement in (b"", b"12 Oct 2026", b"01 Dec 2026"):
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, "46 días"):
+                finanzas.parse_ingestion_csv("tla_amex", content.replace(b"03 Nov 2026", replacement))
+
     def test_monthly_amex_conversion_round_trips_as_canonical_csv(self):
         converted = finanzas.parse_ingestion_csv("tla_amex", amex_monthly_csv(), filename="activity.csv")
         reparsed = finanzas.parse_canonical_csv(finanzas.serialize_canonical_csv(converted))
