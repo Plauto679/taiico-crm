@@ -40,7 +40,7 @@ export async function fetchFromApi<T>(endpoint: string, options?: RequestInit): 
         } catch {
             // Ignore if body is not json
         }
-        throw new Error(`API Error: ${errorMessage}`);
+        throw Object.assign(new Error(`API Error: ${errorMessage}`), { status: response.status });
     }
 
     return response.json();

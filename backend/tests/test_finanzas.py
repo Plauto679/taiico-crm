@@ -193,6 +193,10 @@ class FinanceModuleTests(unittest.TestCase):
         finanzas.FINANCE_SOURCE_FILE_IDS["tla_amex"] = "drive-amex"
         with patch.object(finanzas, "download_drive_file_bytes", side_effect=lambda _file_id: current["content"]), patch.object(finanzas, "_update_drive_csv", side_effect=update_drive):
             result = finanzas.publish_ingestion(preview["ingestion_id"], profile)
+            self.assertEqual(finanzas.download_drive_file_bytes.call_count, 1)
+            with patch.object(finanzas, "_update_drive_csv") as rewrite:
+                self.assertEqual(finanzas.publish_ingestion(preview["ingestion_id"], profile), result)
+                rewrite.assert_not_called()
 
         source = finanzas.overview(end_date=date(2026, 6, 30))["sources"][0]
         self.assertEqual(source["statement_period"], "2026-08")

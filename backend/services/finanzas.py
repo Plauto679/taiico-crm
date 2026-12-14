@@ -499,7 +499,7 @@ def _combined_canonical_csv(current_content: bytes, incoming_content: bytes) -> 
     return serialize_canonical_csv(current_rows + incoming_rows)
 
 
-def sync_source(key: str, *, force: bool = False) -> dict[str, object]:
+def sync_source(key: str, *, force: bool = False, published_content: bytes | None = None) -> dict[str, object]:
     if key not in FINANCE_SOURCE_PATHS:
         raise ValueError("Fuente financiera no válida")
     path = FINANCE_SOURCE_PATHS[key]
@@ -507,7 +507,11 @@ def sync_source(key: str, *, force: bool = False) -> dict[str, object]:
     try:
         state = _source_state(db, key)
         try:
-            content, modified = _read_source(key)
+            if published_content is None:
+                content, modified = _read_source(key)
+            else:
+                # Index the exact bytes just accepted by Drive without a second download.
+                content, modified = published_content, None
         except FileNotFoundError as exc:
             state.available = False
             state.last_error = str(exc)
@@ -1318,9 +1322,20 @@ async def preview_ingestion(source_key: str, file: UploadFile = File(...), profi
 
 @router.post("/ingestions/{ingestion_id}/publish")
 def publish_ingestion(ingestion_id: str, _profile=Depends(require_module_access("finanzas", operation=True))):
+    # A gateway can lose the response after Drive has already accepted the write.
+    with _sync_lock:
+        return _publish_once(ingestion_id)
+
+
+def _publish_once(ingestion_id: str):
     db = SessionLocal()
     try:
         record = db.get(FinanceIngestion, ingestion_id)
+        if record and record.status == "publicada":
+            # Recover an interrupted index update without rewriting the historical file.
+            if not sync_source(record.source_key)["available"]:
+                raise HTTPException(503, "El estado ya se publicó. Sincroniza la fuente para actualizar los movimientos.")
+            return {"success": True, "backup_created": bool(record.backup_path), "published_rows": record.new_rows}
         if not record or record.status != "previsualizada": raise HTTPException(409, "La carga no está disponible para publicar")
         staging, destination = Path(record.staging_path or ""), FINANCE_SOURCE_PATHS[record.source_key]
         if not staging.is_file(): raise HTTPException(410, "La previsualización expiró")
@@ -1347,7 +1362,7 @@ def publish_ingestion(ingestion_id: str, _profile=Depends(require_module_access(
                 handle.write(combined_content); temp_name = handle.name
             os.replace(temp_name, destination)
         record.status = "publicada"; record.published_at = datetime.utcnow(); db.commit()
-        sync_source(record.source_key, force=True)
+        sync_source(record.source_key, force=True, published_content=combined_content if use_drive else None)
         return {"success": True, "backup_created": bool(record.backup_path), "published_rows": record.new_rows}
     finally: db.close()
 

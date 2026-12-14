@@ -25,7 +25,7 @@ CATALOG = [
     dict(id='campaigns', title='Resultados de campañas', module='campanas', href='/campanas', description='Envíos registrados, incidencias y respuestas a encuestas.'),
     dict(id='renewal_agent', title='Agente renovador', module='renovaciones', href='/renovaciones', central=True, description='Avance y resultado de la última corrida registrada.'),
     dict(id='automations', title='Mails automáticos', module='mails_automaticos', href='/mails-automaticos', central=True, description='Programaciones habilitadas y pausadas.'),
-    dict(id='finance', title='Estados de cuenta', module='finanzas', href='/finanzas', description='Último periodo registrado por empresa y banco.'),
+    dict(id='finance', title='Finanzas', module='finanzas', href='/finanzas', description='Último periodo registrado por empresa y banco.'),
     dict(id='loads', title='Cargas de bases', module='carga_bases', href='/carga-bases', central=True, description='Procesamiento reciente e incidencias de importación.'),
 ]
 

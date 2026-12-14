@@ -22,6 +22,7 @@ class DashboardTests(unittest.TestCase):
             service.get_widget('finance', self.profile)
         profile = replace(self.profile, module_permissions={'dashboards': 'lectura', 'finanzas': 'lectura'})
         self.assertEqual(service.preferences(profile)['selected'], ['finance'])
+        self.assertEqual(service.preferences(profile)['catalog'][0]['title'], 'Finanzas')
         sources = service.get_widget('finance', profile)['statements']
         self.assertEqual({s['key'] for s in sources}, {'tla_amex', 'tla_bbva', 'tla_banorte', 'ts_bbva'})
         self.assertTrue(all(s['statement_period'] is None and 'error' not in s for s in sources))

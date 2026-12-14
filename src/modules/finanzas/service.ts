@@ -71,4 +71,20 @@ export async function previewIngestion(sourceKey: string, file: File) {
   const data = new FormData(); data.set('file', file);
   return fetchFromApi<{ ingestion_id: string; filename: string; source_filename: string; rows: number; new_rows: number; duplicates: number; sample: Array<Record<string, unknown>> }>(`/finanzas/ingestions/preview?source_key=${sourceKey}`, { method: 'POST', body: data });
 }
-export const publishIngestion = (id: string) => fetchFromApi<{ success: boolean; published_rows: number; backup_created: boolean }>(`/finanzas/ingestions/${id}/publish`, { method: 'POST' });
+export async function publishIngestion(id: string) {
+  const publish = () => fetchFromApi<{ success: boolean; published_rows: number; backup_created: boolean }>(
+    `/finanzas/ingestions/${id}/publish`, { method: 'POST' },
+  );
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await publish();
+    } catch (error) {
+      const status = error instanceof Error && 'status' in error ? error.status : null;
+      if (!(error instanceof TypeError) && status !== 502 && status !== 504) throw error;
+      if (attempt > 0) {
+        throw new Error('Se perdió la conexión. Vuelve a confirmar esta misma carga para verificarla sin duplicar movimientos.');
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+}
