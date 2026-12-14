@@ -598,6 +598,17 @@ def cartera_prospector_catalog():
         db.close()
 
 
+@router.get("/metlife/updates")
+def metlife_updates(profile: AccessProfile = Depends(current_access_profile)):
+    """Expose timestamps only. Cartera counts are computed from scoped policies."""
+    from services.base_loads import latest_base_loads
+
+    if not profile_allows_insurer(profile, "metlife"):
+        return {}
+    latest = latest_base_loads(profile)
+    return {key.upper(): (latest[key] or {}).get("applied_at") for key in ("vida", "gmm")}
+
+
 @router.get("/data")
 def get_cartera_data(
     insurer: str = Query(..., description="Insurer name"),
@@ -634,6 +645,7 @@ def get_cartera_data(
             _data_cache_key(insurer_id, policy_type),
             load,
             ttl_seconds=_DATA_CACHE_TTL_SECONDS,
+            background_refresh=insurer_id != "metlife",
         ).value
         visible = [row for row in rows if profile_allows_policy(profile, row.get("policy_number"))]
         return _with_metlife_kc(visible) if insurer_id == "metlife" else visible

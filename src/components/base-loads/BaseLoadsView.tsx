@@ -1,5 +1,6 @@
 'use client';
 
+import { MetlifeLoadDetail } from './MetlifeLoadDetail';
 import { BaseLoadMetric as Metric } from './BaseLoadMetric';
 import { SuraEmissionUpload } from '@/components/sura/SuraEmissionUpload';
 import { ChangeEvent, useEffect, useState } from 'react';
@@ -151,6 +152,7 @@ export function BaseLoadsView({ allowedProducts }: { allowedProducts: ('gmm' | '
                         : latestLoads[product] ? <>
                             <p className="mt-1 break-all font-medium text-blue-800">{latestLoads[product]!.filename}</p>
                             <p className="mt-1 text-xs text-slate-600">Aplicado el {new Date(latestLoads[product]!.applied_at).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}</p>
+                            {product !== 'aarco' && <MetlifeLoadDetail load={latestLoads[product]!} />}
                         </> : <p className="mt-1 text-sm text-slate-600">No hay una carga aplicada registrada para este producto.</p>}
                 </div>
 

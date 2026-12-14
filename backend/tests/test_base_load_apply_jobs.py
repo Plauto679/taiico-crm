@@ -102,3 +102,22 @@ def test_latest_loads_only_applied_per_product_and_survive_cleanup(tmp_path):
         result = service.latest_base_loads()
         assert result['gmm']['filename'] == 'reciente.xlsx'
         assert result['vida']['filename'] == 'vida.xlsx'
+
+
+def test_latest_metlife_details_are_from_receipt_only(tmp_path):
+    directory = tmp_path / ('d' * 32)
+    directory.mkdir()
+    (directory / 'manifest.json').write_text(json.dumps({'source_key': 'renovaciones.metlife_vida'}))
+    receipt = {
+        'filename': 'vida.xlsx', 'applied': True, 'applied_at': '2026-12-14T17:25:00+00:00',
+        'promotorias_kc': {'TAIICO': 5, 'CELAVI': 2}, 'statuses_changed': 0, 'new_policies_added': 2,
+        'canonical_path': '/private/file', 'renewal_sync': {'run': {'rows_failed': 1}},
+    }
+    (directory / 'apply-result.json').write_text(json.dumps(receipt))
+    with patch.object(service, 'staging_root', return_value=tmp_path):
+        latest = service.latest_base_loads()['vida']
+    assert latest['promotorias_kc'] == receipt['promotorias_kc']
+    assert latest['statuses_changed'] == 0
+    assert latest['new_policies_added'] == 2
+    assert latest['rows_failed'] == 1
+    assert 'canonical_path' not in latest and 'renewal_sync' not in latest

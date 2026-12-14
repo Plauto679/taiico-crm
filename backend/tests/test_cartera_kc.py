@@ -48,3 +48,12 @@ def test_enrichment_only_for_visible_metlife_policies(monkeypatch):
     for insurer in ("SURA", "AARCO", "Metlife"):
         assert cartera.get_cartera_data(insurer, "ALL", None) == rows[:1]
     assert seen == rows[:1]
+
+
+def test_cartera_receives_only_metlife_timestamps(monkeypatch):
+    from services import base_loads
+    receipt = {'filename': 'private.xlsx', 'promotorias_kc': {'KC': 12}, 'applied_at': '2026-12-14T17:25:00Z'}
+    monkeypatch.setattr(base_loads, 'latest_base_loads', lambda profile: {'gmm': None, 'vida': receipt, 'aarco': receipt})
+    monkeypatch.setattr(cartera, 'profile_allows_insurer', lambda profile, insurer: profile)
+    assert cartera.metlife_updates(False) == {}
+    assert cartera.metlife_updates(True) == {'VIDA': receipt['applied_at'], 'GMM': None}

@@ -48,4 +48,12 @@ export interface BaseLoadApplyResult extends BaseLoadPreviewStats {
     drive_version: string;
 }
 
-export type LatestBaseLoads = Record<'gmm' | 'vida' | 'aarco', { filename: string; applied_at: string } | null>;
+export type LatestBaseLoad = {
+    filename: string;
+    applied_at: string;
+    rows_failed?: number;
+    sync_failed?: boolean;
+} & Partial<Pick<BaseLoadPreviewStats, 'promotorias_kc' | 'unique_incoming_policies' | 'existing_policies_updated' |
+    'new_policies_added' | 'current_policies_preserved_as_exceptions' | 'statuses_changed'>>;
+
+export type LatestBaseLoads = Record<'gmm' | 'vida' | 'aarco', LatestBaseLoad | null>;

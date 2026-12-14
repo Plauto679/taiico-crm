@@ -471,6 +471,9 @@ def sync_local_canonical_renewals(
             auto_create_missing_policies,
         )
         db.commit()
+        # A newly applied report must not show the previous portfolio count.
+        from services.cartera import _invalidate_data_cache
+        _invalidate_data_cache("metlife")
         return {
             "source_key": source_key,
             "product_branch": branch,

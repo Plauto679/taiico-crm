@@ -8,11 +8,12 @@ import clsx from 'clsx';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { CarteraRecord, CarteraRecordInput } from '@/lib/types/cartera';
 import { createCarteraRecord, updateCarteraRecord, getCarteraProspectors, type CarteraProspectorOption } from '@/modules/cartera/service';
+import { MetlifeBreakdown } from './MetlifeBreakdown';
 import { exportToExcel } from '@/lib/utils/export';
 
 const kcLabel = (row: CarteraRecord) => row.promotoria_kc || 'Sin promotoría KC';
 
-interface Props { data: CarteraRecord[]; insurer: string; type: string; }
+interface Props { updatedAt?: string | null; data: CarteraRecord[]; insurer: string; type: string; }
 
 const emptyRecord = (insurer: string, type: string): CarteraRecordInput => ({
     policy_number: '', current_policy_number: '', contractor: '', prospector: '',
@@ -21,7 +22,7 @@ const emptyRecord = (insurer: string, type: string): CarteraRecordInput => ({
     policy_type: type === 'ALL' ? 'VIDA' : type,
 });
 
-export function CarteraView({ data, insurer, type }: Props) {
+export function CarteraView({ data, insurer, type, updatedAt }: Props) {
     const [suraMode, setSuraMode] = useState<'emision' | 'prospectadores'>('emision');
     const router = useRouter();
     const searchParams = useSearchParams();
@@ -178,6 +179,7 @@ export function CarteraView({ data, insurer, type }: Props) {
                 <Download className="h-4 w-4" /> Exportar Excel
             </button>
         </div>
+        {insurer === 'Metlife' && <MetlifeBreakdown rows={exportRows} updatedAt={updatedAt} />}
         <div className="relative w-full max-w-2xl">
             <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
             <input

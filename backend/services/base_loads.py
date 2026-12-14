@@ -140,7 +140,19 @@ def latest_base_loads(profile: AccessProfile = Depends(current_access_profile)):
             timestamp = datetime.fromisoformat(applied_at).timestamp()
             if timestamp > timestamps.get(product, float("-inf")):
                 timestamps[product] = timestamp
-                latest[product] = {"filename": receipt["filename"], "applied_at": applied_at}
+                summary = {"filename": receipt["filename"], "applied_at": applied_at}
+                if product in ("vida", "gmm"):
+                    for key in ("promotorias_kc", "unique_incoming_policies", "existing_policies_updated",
+                                "new_policies_added", "current_policies_preserved_as_exceptions", "statuses_changed"):
+                        if key in receipt:
+                            summary[key] = receipt[key]
+                    sync = receipt.get("renewal_sync") or {}
+                    run = sync.get("run") or {}
+                    if "rows_failed" in run:
+                        summary["rows_failed"] = run["rows_failed"]
+                    if sync.get("status") == "failed":
+                        summary["sync_failed"] = True
+                latest[product] = summary
         except (OSError, ValueError, TypeError, AttributeError):
             logger.warning("Could not read base load receipt: %s", receipt_path.name)
     return latest
