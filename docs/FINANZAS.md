@@ -24,7 +24,11 @@ La reversión restaura el respaldo mediante el mismo reemplazo atómico.
 
 Los XML CFDI se indexan por UUID, RFC, fecha, total y moneda. Esto facilita conciliación, pero **no declara validez fiscal ante el SAT**. Los PDF de facturas se conservan como evidencia sin inventar campos ausentes.
 
-Los formatos bancarios PDF requieren un parser validado por banco y versión. Mientras el servidor no tenga uno validado, el asistente rechaza su publicación con un mensaje explícito y permite usar el CSV canónico. Esta decisión evita interpretar importes incorrectamente.
+En **Finanzas → Cargar estados** selecciona la empresa y el banco antes de elegir el archivo. Se admiten PDF mensuales digitales sin contraseña de BBVA Maestra Pyme (TLA y TS) y Banorte Enlace Negocios Básica (TLA, solo la cuenta operativa en pesos). AMEX sigue usando el CSV de actividad.
+
+El lector compara cuenta y CLABE con la fuente sincronizada. Revisa los cargos, abonos y saldo final en la vista previa antes de confirmar. Se rechazan los periodos ya registrados, los archivos sin movimientos, los formatos desconocidos y las diferencias de saldos o totales. Para un PDF escaneado solicita el original digital.
+
+La vista previa conserva el original y el CSV normalizado en el directorio privado de Finanzas. Solo al confirmar se agrega el contenido al histórico. Se registran la página, el nombre normalizado y el hash del PDF.
 
 ## Activación
 

@@ -329,12 +329,12 @@ function RuleModal({ categories, onClose, onCreated }: { categories: FinanceCate
 function UploadWizard({ onClose, onPublished }: { onClose: () => void; onPublished: () => Promise<void> }) {
   const [source, setSource] = useState('tla_amex');
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<{ ingestion_id: string; filename: string; source_filename: string; rows: number; new_rows: number; duplicates: number } | null>(null);
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewIngestion>> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-    <div className="w-full max-w-2xl rounded-2xl bg-white shadow-2xl">
+    <div className="max-h-[95dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
       <div className="flex items-start justify-between border-b p-6">
         <div><h2 className="text-xl font-bold">Carga guiada de estados</h2><p className="text-sm text-slate-500">Previsualiza, detecta duplicados y confirma antes de tocar el histórico canónico.</p></div>
         <button onClick={onClose} aria-label="Cerrar"><X /></button>
@@ -342,13 +342,19 @@ function UploadWizard({ onClose, onPublished }: { onClose: () => void; onPublish
       <div className="space-y-4 p-6">
         <ErrorMessage text={error} />
         <label className="block text-sm font-semibold">Fuente
-          <select value={source} onChange={(event) => { setSource(event.target.value); setPreview(null); }} className="mt-1 w-full rounded-lg border px-3 py-2 font-normal">
+          <select disabled={busy} value={source} onChange={(event) => { setSource(event.target.value); setPreview(null); setError(''); }} className="mt-1 w-full rounded-lg border px-3 py-2 font-normal">
             <option value="tla_amex">TLA · AMEX</option><option value="tla_bbva">TLA · BBVA</option><option value="tla_banorte">TLA · Banorte</option><option value="ts_bbva">TS · BBVA</option>
           </select>
         </label>
-        <label className="block rounded-xl border-2 border-dashed border-slate-300 p-6 text-center"><Upload className="mx-auto h-7 w-7 text-slate-400" /><span className="mt-2 block text-sm font-semibold">{file?.name || 'Seleccionar CSV canónico o estado original'}</span><input type="file" accept=".csv,.pdf" className="sr-only" onChange={(event) => { setFile(event.target.files?.[0] || null); setPreview(null); }} /></label>
+        <label className="block rounded-xl border-2 border-dashed border-slate-300 p-6 text-center"><Upload className="mx-auto h-7 w-7 text-slate-400" /><span className="mt-2 block text-sm font-semibold">{file?.name || 'Seleccionar CSV o PDF bancario'}</span><input disabled={busy} type="file" accept=".csv,.pdf" className="sr-only" onChange={(event) => { setFile(event.target.files?.[0] || null); setPreview(null); setError(''); }} /></label>
         {preview && <div className="space-y-3"><div className="grid grid-cols-3 gap-3"><Kpi label="Filas" value={String(preview.rows)} /><Kpi label="Nuevas" value={String(preview.new_rows)} tone="green" /><Kpi label="Duplicadas" value={String(preview.duplicates)} tone={preview.duplicates ? 'amber' : 'green'} /></div><div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-slate-700"><p>Archivo de carga: <strong>{preview.filename}</strong></p><p>Fuente de movimientos: <strong>{preview.source_filename}</strong></p></div></div>}
-        <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">Los PDF originales se preservan, pero solo se publican automáticamente cuando existe un parser validado para ese formato. El sistema nunca adivina movimientos bancarios.</div>
+        {preview?.pdf_totals && <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
+          <p className="font-semibold">Totales verificados con el estado de cuenta</p>
+          <p>Cargos {money.format(preview.pdf_totals.debits)} · Abonos {money.format(preview.pdf_totals.credits)} · Saldo final {money.format(preview.pdf_totals.closing)}</p>
+        </div>}
+        <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+          {source === 'tla_amex' ? 'Selecciona el CSV de actividad de AMEX.' : 'Selecciona el PDF mensual digital de ' + (source === 'tla_banorte' ? 'Banorte Enlace Negocios Básica' : 'BBVA Maestra Pyme') + ', sin contraseña ni escaneos.'} También puedes usar el CSV canónico.
+        </p>
       </div>
       <div className="flex justify-end gap-2 border-t p-5">
         <button onClick={onClose} className="rounded-lg border px-4 py-2">Cancelar</button>

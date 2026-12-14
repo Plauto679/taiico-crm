@@ -17,6 +17,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from xml.etree import ElementTree
 
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -692,7 +693,12 @@ def overview(company: str = "CONSOLIDADO", bank: str = "", start_date: date | No
         latest_by_account: dict[tuple[str, str, str], FinanceMovement] = {}
         for row in movements:
             key = (row.company, row.bank, row.account or row.source_key)
-            if key not in latest_by_account or row.operation_date > latest_by_account[key].operation_date:
+            # The canonical history is indexed in statement order. For several
+            # entries on the same date use the last reported balance.
+            if row.balance is None and row.bank in ("BBVA", "BANORTE"):
+                continue
+            previous = latest_by_account.get(key)
+            if previous is None or (row.operation_date, row.indexed_at) > (previous.operation_date, previous.indexed_at):
                 latest_by_account[key] = row
         cash = sum((row.balance or Decimal("0") for row in latest_by_account.values() if "credito" not in _normalized(row.account_nature)), Decimal("0"))
         credit_liability = sum((abs(row.balance or Decimal("0")) for row in latest_by_account.values() if "credito" in _normalized(row.account_nature)), Decimal("0"))
@@ -1309,29 +1315,68 @@ def revert_rule(rule_id: str, _profile=Depends(require_module_access("finanzas",
     finally: db.close()
 
 
+def _check_pdf_history(statement, history):
+    # Older imports used a different movement ID. Match the account and
+    # period too, even when a regenerated PDF has different bytes.
+    account = (statement["account"], statement["clabe"])
+    periods = {period for number, clabe, period in history if (number, clabe) == account}
+    if not periods:
+        raise HTTPException(422, "La cuenta y CLABE del PDF no coinciden con la fuente seleccionada. Revisa empresa y banco.")
+    if statement["statement_period"] in periods:
+        raise HTTPException(409, "Ya hay movimientos de esta cuenta y periodo. Revisa el histórico antes de volver a cargarlo.")
+
+
+def _parse_statement_pdf(source_key, content):
+    from services.finance_pdf import StatementError, parse_statement
+    try:
+        rows = parse_statement(content, *SOURCE_META[source_key])
+    except StatementError:
+        raise
+    except (ValueError, InvalidOperation) as exc:
+        raise ValueError("No se pudieron validar las fechas o importes del PDF.") from exc
+    filename = _statement_source_filename(source_key, rows[0]["statement_period"], ".pdf")
+    for row in rows:
+        row["source_filename"] = filename
+    return rows
+
+
 @router.post("/ingestions/preview")
 async def preview_ingestion(source_key: str, file: UploadFile = File(...), profile: AccessProfile = Depends(require_module_access("finanzas", operation=True))):
     if source_key not in FINANCE_SOURCE_PATHS: raise HTTPException(422, "Fuente financiera no válida")
     content = await file.read()
     if len(content) > 25 * 1024 * 1024: raise HTTPException(413, "El archivo supera 25 MB")
     digest = _sha256(content)
+    is_pdf = (file.filename or "").lower().endswith(".pdf") or content.startswith(b"%PDF-")
+    try:
+        if is_pdf:
+            rows = await run_in_threadpool(_parse_statement_pdf, source_key, content)
+        else:
+            rows = parse_ingestion_csv(source_key, content, filename=file.filename or "estado.csv")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     db = SessionLocal()
     try:
         duplicate = db.query(FinanceIngestion).filter(FinanceIngestion.file_hash == digest, FinanceIngestion.status == "publicada").first()
         if duplicate: raise HTTPException(409, "Este archivo ya fue publicado")
-        if (file.filename or "").casefold().endswith(".pdf"):
-            raise HTTPException(422, "El PDF se conserva como estado original, pero este formato bancario aún no tiene un parser validado en este servidor. Usa el CSV canónico para no interpretar movimientos incorrectamente.")
-        try: rows = parse_ingestion_csv(source_key, content, filename=file.filename or "estado.csv")
-        except ValueError as exc: raise HTTPException(422, str(exc)) from exc
+        totals = None
+        if is_pdf:
+            history = db.query(FinanceMovement.account, FinanceMovement.clabe, FinanceMovement.statement_period).filter(
+                FinanceMovement.source_key == source_key).distinct()
+            _check_pdf_history(rows[0], history)
+            totals = {"debits": sum(row["debit"] for row in rows), "credits": sum(row["credit"] for row in rows),
+                      "closing": rows[-1]["balance"]}
         existing = {value for (value,) in db.query(FinanceMovement.external_id).filter(FinanceMovement.source_key == source_key).all()}
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
         ingestion_id = str(uuid.uuid4()); staging = RUNTIME_DIR / f"{ingestion_id}.csv"
         canonical_content = serialize_canonical_csv(rows)
         temporary = staging.with_suffix(".tmp"); temporary.write_bytes(canonical_content); os.chmod(temporary, 0o600); os.replace(temporary, staging)
+        if is_pdf:
+            with open(staging.with_suffix(".pdf"), "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as original:
+                original.write(content)
         stored_filename = Path(_statement_source_filename(source_key, str(rows[0]["statement_period"]))).name
         record = FinanceIngestion(id=ingestion_id, source_key=source_key, filename=stored_filename, file_hash=digest, status="previsualizada", row_count=len(rows), new_rows=sum(row["external_id"] not in existing for row in rows), duplicate_rows=sum(row["external_id"] in existing for row in rows), staging_path=str(staging), created_by=profile.username)
         db.add(record); db.commit()
-        return {"ingestion_id": record.id, "filename": record.filename, "source_filename": rows[0]["source_filename"], "rows": record.row_count, "new_rows": record.new_rows, "duplicates": record.duplicate_rows, "sample": [{"id_movimiento": row["external_id"], "fecha_operacion": row["operation_date"].isoformat(), "descripcion_original": row["original_description"], "importe_neto": float(row["net_amount"])} for row in rows[:20]]}
+        return {"pdf_totals": totals, "ingestion_id": record.id, "filename": record.filename, "source_filename": rows[0]["source_filename"], "rows": record.row_count, "new_rows": record.new_rows, "duplicates": record.duplicate_rows, "sample": [{"id_movimiento": row["external_id"], "fecha_operacion": row["operation_date"].isoformat(), "descripcion_original": row["original_description"], "importe_neto": float(row["net_amount"])} for row in rows[:20]]}
     finally: db.close()
 
 
@@ -1360,7 +1405,12 @@ def _publish_once(ingestion_id: str):
             raise HTTPException(503, "La fuente canónica no está disponible localmente ni en Google Drive")
         try:
             current_content, _modified = _read_source(record.source_key)
-            combined_content = _combined_canonical_csv(current_content, staging.read_bytes())
+            incoming = staging.read_bytes()
+            if staging.with_suffix(".pdf").is_file():
+                statement = parse_canonical_csv(incoming)[0]
+                _check_pdf_history(statement, ((row["account"], row["clabe"], row["statement_period"])
+                                               for row in parse_canonical_csv(current_content)))
+            combined_content = _combined_canonical_csv(current_content, incoming)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         if use_drive:

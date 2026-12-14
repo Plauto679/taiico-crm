@@ -69,7 +69,7 @@ export const revertRule = (id: string) => fetchFromApi<{ restored: number }>(`/f
 export const syncSources = () => fetchFromApi<{ sources: FinanceSource[] }>('/finanzas/sources/sync', { method: 'POST' });
 export async function previewIngestion(sourceKey: string, file: File) {
   const data = new FormData(); data.set('file', file);
-  return fetchFromApi<{ ingestion_id: string; filename: string; source_filename: string; rows: number; new_rows: number; duplicates: number; sample: Array<Record<string, unknown>> }>(`/finanzas/ingestions/preview?source_key=${sourceKey}`, { method: 'POST', body: data });
+  return fetchFromApi<{ pdf_totals?: { debits: number; credits: number; closing: number } | null; ingestion_id: string; filename: string; source_filename: string; rows: number; new_rows: number; duplicates: number; sample: Array<Record<string, unknown>> }>(`/finanzas/ingestions/preview?source_key=${sourceKey}`, { method: 'POST', body: data });
 }
 export async function publishIngestion(id: string) {
   const publish = () => fetchFromApi<{ success: boolean; published_rows: number; backup_created: boolean }>(

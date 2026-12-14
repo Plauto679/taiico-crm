@@ -1,12 +1,11 @@
 """Private raster previews; serialize PDFium access across worker threads."""
 import io
 import math
-import threading
+from services.pdfium_lock import pdfium_lock as _LOCK
 from fastapi import HTTPException
 from PIL import Image, ImageOps
 import pypdfium2 as pdfium
 
-_LOCK = threading.Lock()
 
 
 def render_page(content, page):
