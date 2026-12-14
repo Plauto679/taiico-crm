@@ -284,9 +284,15 @@ def _normalize_statement_source(source_key: str, rows: list[dict[str, object]]) 
         raise ValueError(f"El CSV contiene movimientos ajenos a {company} · {bank}")
     dates = [row["operation_date"] for row in rows]
     if source_key == "tla_amex":
-        if (max(dates) - min(dates)).days > 45:
-            raise ValueError("El CSV de AMEX abarca más de un estado mensual; carga cada periodo por separado")
-        statement_month = max(dates).strftime("%Y-%m")
+        first, last = min(dates), max(dates)
+        span = (last - first).days
+        if span > 45:
+            raise ValueError(
+                f"AMEX: la columna Fecha va del {first:%d/%m/%Y} al {last:%d/%m/%Y} "
+                f"({span} días de diferencia, máximo 45). "
+                "Un corte puede cruzar dos meses. Revisa las fechas indicadas y exporta solo el corte correspondiente."
+            )
+        statement_month = last.strftime("%Y-%m")
     else:
         periods = {str(row["statement_period"] or "") for row in rows}
         if len(periods) != 1:

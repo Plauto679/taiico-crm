@@ -99,8 +99,18 @@ class FinanceModuleTests(unittest.TestCase):
             "27 Aug 2026,27 Aug 2026,CARGO A,A,-4006,100\n"
             "27 Jun 2026,27 Jun 2026,CARGO B,A,-4006,100\n"
         ).encode()
-        with self.assertRaisesRegex(ValueError, "más de un estado mensual"):
+        with self.assertRaisesRegex(ValueError, "27/06/2026 al 27/08/2026.*61 días.*máximo 45"):
             finanzas.parse_ingestion_csv("tla_amex", content, filename="activity.csv")
+
+    def test_amex_november_cycle_uses_posting_dates_even_for_old_purchases(self):
+        content = (
+            "Fecha,Fecha de Compra,Descripción,Titular de la Tarjeta,Cuenta,Importe\n"
+            "27 Nov 2026,12 Sep 2026,CARGO A,A,-4006,100\n"
+            "28 Oct 2026,27 Oct 2026,CARGO B,A,-4006,100\n"
+        ).encode()
+        rows = finanzas.parse_ingestion_csv("tla_amex", content, filename="activity (4).csv")
+        self.assertEqual({row["statement_period"] for row in rows}, {"2026-11"})
+        self.assertEqual(rows[0]["settlement_date"], date(2026, 9, 12))
 
     def test_monthly_amex_conversion_round_trips_as_canonical_csv(self):
         converted = finanzas.parse_ingestion_csv("tla_amex", amex_monthly_csv(), filename="activity.csv")
