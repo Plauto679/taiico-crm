@@ -138,8 +138,8 @@ export function BaseLoadsView({ allowedProducts }: { allowedProducts: ('gmm' | '
                         <h2 className="text-xl font-semibold text-slate-900">{product === 'aarco' ? 'AARCO & AXA' : `MetLife ${product === 'gmm' ? 'GMM' : 'Vida'}`}</h2>
                         <p className="mt-1 text-sm text-slate-600">
                             {product === 'gmm'
-                                ? 'Reporte de cartera KC. Se filtra por Clave Definitiva y se conserva toda la información de Y en adelante.'
-                                : product === 'aarco' ? 'Carga mensual por póliza y vigencia anual. Conserva contactos, prospectadores, enlaces y gestiones internas cuando no vienen en el reporte.' : 'Reporte de cartera Vida. Se concilia por POLIZA_ORIGEN, se actualiza ESTATUS_POL y se conservan los datos internos de Taiico.'}
+                                ? 'Cartera GMM. Se filtra por clave definitiva y se conservan la promotoría KC y los datos internos.'
+                                : product === 'aarco' ? 'Carga mensual por póliza y vigencia anual. Conserva contactos, prospectadores, enlaces y gestiones internas cuando no vienen en el reporte.' : 'Cartera Vida. Se concilia por POLIZA_ORIGEN y se conservan la promotoría KC y los datos internos.'}
                         </p>
                     </div>
                 </div>
@@ -201,7 +201,7 @@ export function BaseLoadsView({ allowedProducts }: { allowedProducts: ('gmm' | '
                         <Metric label="Pólizas actualizadas" value={stats.existing_policies_updated} tone="success" />
                         <Metric label="Pólizas nuevas" value={stats.new_policies_added} tone="success" />
                         {product === 'gmm'
-                            ? <Metric label="Duplicados A–X omitidos" value={stats.duplicate_a_x_rows || 0} />
+                            ? <Metric label="Filas duplicadas omitidas" value={stats.duplicate_a_x_rows || 0} />
                             : <Metric label="Estatus modificados" value={stats.statuses_changed || 0} tone="warning" />}
                         <Metric
                             label={product === 'gmm' ? 'Filas históricas conservadas' : 'Pólizas ausentes conservadas'}
@@ -209,6 +209,19 @@ export function BaseLoadsView({ allowedProducts }: { allowedProducts: ('gmm' | '
                             tone="warning"
                         />
                     </div>
+                    {product !== 'aarco' && !noMatches && (stats.promotorias_kc && Object.keys(stats.promotorias_kc).length ? (
+                        <section className="rounded-xl border border-slate-200 bg-white p-4">
+                            <h3 className="font-semibold text-slate-900">Promotorías KC</h3>
+                            <p className="text-sm text-slate-600">Filas del reporte después del filtro de agentes y la eliminación de duplicados.</p>
+                            <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                                {Object.entries(stats.promotorias_kc).map(([name, count]) => (
+                                    <div key={name} className="flex justify-between gap-2 border-t border-slate-100 pt-2">
+                                        <dt>{name}</dt><dd className="font-semibold tabular-nums">{number.format(count)}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                        </section>
+                    ) : <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Este archivo no incluye Promotoria KC. Se conservarán los valores existentes en las filas coincidentes.</p>)}
                     {noMatches ? (
                         <div role="status" className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
                             No es necesario actualizar la base con el archivo cargado. No hay claves de agente con coincidencias en el módulo de Agentes.
@@ -216,7 +229,7 @@ export function BaseLoadsView({ allowedProducts }: { allowedProducts: ('gmm' | '
                     ) : (<>
                     <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
                         {product === 'gmm' ? (
-                            <>Se preservarán datos de Y en adelante en <strong>{number.format(stats.rows_with_preserved_y_plus_data || 0)}</strong> filas. El resultado tendrá <strong>{number.format(stats.final_policy_count)}</strong> pólizas y <strong>{number.format(stats.final_row_count)}</strong> vigencias/variantes A–X.</>
+                            <>Se conservarán datos internos en <strong>{number.format(stats.rows_with_preserved_y_plus_data || 0)}</strong> filas. El resultado tendrá <strong>{number.format(stats.final_policy_count)}</strong> pólizas y <strong>{number.format(stats.final_row_count)}</strong> filas de cartera.</>
                         ) : (
                             <>Se preservarán ESTATUS_DE_RENOVACION, EXPEDIENTE y Email en <strong>{number.format(stats.rows_with_preserved_internal_data || 0)}</strong> pólizas. El resultado tendrá <strong>{number.format(stats.final_policy_count)}</strong> pólizas.</>
                         )}{' '}Se creará un respaldo antes de reemplazar la base.

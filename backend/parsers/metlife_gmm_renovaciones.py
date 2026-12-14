@@ -210,6 +210,7 @@ def normalize_row(row_number: int, source_payload: dict[str, Any], today: dateti
         "policy_status_source": clean_cell(source_payload.get("ESTATUS")),
         "collection_channel": clean_cell(source_payload.get("CONDCOB")),
         "promotoria": clean_cell(source_payload.get("PROMOTORIA")),
+        "promotoria_kc": clean_cell(source_payload.get("Promotoria KC")),
         "agent_code": clean_cell(source_payload.get("AGENTE")),
         "agent_name": clean_cell(source_payload.get("NOMBRE")),
         "premium_amount": premium_amount,

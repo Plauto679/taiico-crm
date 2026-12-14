@@ -61,6 +61,13 @@ def test_new_upload_invalidates_cache(base):
     assert parser.call_count == 2
 
 
+def test_kc_is_filterable_without_granting_access(base):
+    base[1][0].normalized_payload['promotoria_kc'] = 'CELAVI'
+    profile = SimpleNamespace(is_agent=False, aseguradoras=("METLIFE",), is_central_admin=False, promotorias=('CELAVI',))
+    assert service.collection_base('VIDA', None, None, profile) == []
+    assert service.collection_base('VIDA', None, None, admin())[0]['Promotoría KC'] == 'CELAVI'
+
+
 def test_promotoria_scope(base):
     profile = SimpleNamespace(is_agent=False, aseguradoras=("METLIFE",), is_central_admin=False, promotorias=('OTHER',))
     assert service.collection_base('VIDA', None, None, profile) == []

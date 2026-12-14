@@ -79,6 +79,7 @@ export interface CobranzaMetlifeBase extends CollectionDates {
     'Clave Agente': string;
     'Agente': string | null;
     'Promotoría': string;
+    'Promotoría KC'?: string;
 }
 
 export interface CollectionFollowUp {

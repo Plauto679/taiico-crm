@@ -70,7 +70,7 @@ class UpcomingRenewalsTests(unittest.TestCase):
         with (
             patch.object(renovaciones, "SessionLocal", return_value=db),
             patch.object(renovaciones, "metlife_gmm_agents", return_value={
-                ("GMM-1", "2026-10-02"): {"AGENTE": "00008589", "NOMBRE": "Agente", "PAGADO_HASTA_BASE": "2026-08-30"}}),
+                ("GMM-1", "2026-10-02"): {"AGENTE": "00008589", "NOMBRE": "Agente", "PROMOTORIA_KC": "CELAVI", "PAGADO_HASTA_BASE": "2026-08-30"}}),
             patch.object(renovaciones, "portal_collection_index", return_value={
                 ("GMM-1", "2026-10-02"): {"paid_until": "2026-09-30", "checked_at": "2026-09-14T12:00:00+00:00"}}),
             patch.object(renovaciones, "metlife_vida_agents", return_value={
@@ -89,6 +89,7 @@ class UpcomingRenewalsTests(unittest.TestCase):
 
         self.assertEqual([row["RFC"] for row in result], ["RFC010101AAA", "RFC010101AAA"])
         self.assertEqual([row["PROMOTORIA"] for row in result], ["TAIICO", "TAIICO"])
+        self.assertEqual([row["PROMOTORIA_KC"] for row in result], ["", "CELAVI"])
         self.assertEqual(query.filters[0].right.value, date(2026, 9, 1))
         self.assertEqual(query.filters[1].right.value, date(2026, 11, 1))
         self.assertEqual(result[1]["PAGADO_HASTA_BASE"], "2026-08-30")

@@ -15,6 +15,7 @@ export interface RenovacionGMM {
     AGENTE: string;
     NOMBRE: string;
     PROMOTORIA: string;
+    PROMOTORIA_KC?: string;
     ESTATUS_DE_RENOVACION?: string;
     EXPEDIENTE?: string;
     Email?: string;
@@ -31,6 +32,7 @@ export interface RenovacionVida {
     AGENTE: string;
     NOMBRE: string;
     PROMOTORIA: string;
+    PROMOTORIA_KC?: string;
     PRIMA_ANUAL: number;
     PRIMA_MODAL: number;
     PAGADO_HASTA: string; // Date YYYY-MM-DD

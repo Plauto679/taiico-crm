@@ -125,7 +125,7 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
             cell: (row: CobranzaMetlifeBase) => row[key] == null ? '—' :
                 new Intl.NumberFormat('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(row[key]),
         })),
-        ...(['Clave Agente', 'Agente', 'Promotoría', 'RFC'] as const)
+        ...(['Clave Agente', 'Agente', 'Promotoría', 'Promotoría KC', 'RFC'] as const)
             .map(key => ({ header: key, accessorKey: key })),
     ];
     const commonMetlifeColumns = [...baseColumns.slice(0, 2), historyColumn<CobranzaMetlifeBase>(row => row['# de Póliza'], row => row.Contratante || ''), ...followUpColumns<CobranzaMetlifeBase>(row => row['# de Póliza'], row => row.Contratante || ''), ...baseColumns.slice(2)];

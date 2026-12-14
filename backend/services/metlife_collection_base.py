@@ -79,6 +79,7 @@ def collection_base(branch, start_date, end_date, profile, *, include_portal=Tru
             "Clave Agente": agent,
             "Agente": payload.get("agent_name"),
             "Promotoría": promotoria,
+            "Promotoría KC": payload.get("promotoria_kc") or "",
         })
     return results
 

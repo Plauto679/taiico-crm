@@ -1,5 +1,6 @@
 export interface BaseLoadPreviewStats {
     allowed_agent_keys: number;
+    promotorias_kc?: Record<string, number>;
     source_rows: number;
     rows_after_agent_filter: number;
     unique_incoming_policies: number;

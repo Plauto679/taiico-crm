@@ -242,6 +242,7 @@ def _cached_metlife_gmm_agents(
         agent = {
             "AGENTE": str(payload.get("agent_code") or ""),
             "NOMBRE": str(payload.get("agent_name") or ""),
+            "PROMOTORIA_KC": str(payload.get("promotoria_kc") or ""),
             "PAGADO_HASTA_BASE": format_date(payload.get("paid_until_date")),
         }
         indexed[(policy_number, deadline_key)] = agent
@@ -279,6 +280,7 @@ def _cached_metlife_vida_agents(
         agent = {
             "AGENTE": str(payload.get("agent_code") or ""),
             "NOMBRE": str(payload.get("agent_name") or ""),
+            "PROMOTORIA_KC": str(payload.get("promotoria_kc") or ""),
         }
         indexed[(policy_number, deadline_key)] = agent
         indexed[(policy_number, "")] = agent
@@ -1725,6 +1727,7 @@ def load_upcoming_renewals(start_date, end_date, days, insurer, type, profile, *
                         "AGENTE": agent_code,
                         "NOMBRE": agent.get("NOMBRE", ""),
                         "PROMOTORIA": promoterias.get(normalize_agent_match_key(agent_code), ""),
+                        "PROMOTORIA_KC": agent.get("PROMOTORIA_KC", ""),
                         "PRIMA_ANUAL": float(pol.premium_amount) if pol.premium_amount else 0.0,
                         "PRIMA_MODAL": float(pol.premium_amount / 12) if pol.premium_amount else 0.0,
                         "PAGADO_HASTA": format_date(pol.effective_end_date),
@@ -1758,6 +1761,7 @@ def load_upcoming_renewals(start_date, end_date, days, insurer, type, profile, *
                         "AGENTE": agent_code,
                         "NOMBRE": agent.get("NOMBRE", ""),
                         "PROMOTORIA": promoterias.get(normalize_agent_match_key(agent_code), ""),
+                        "PROMOTORIA_KC": agent.get("PROMOTORIA_KC", ""),
                         "ESTATUS_DE_RENOVACION": ren.insurer_response,
                         "EXPEDIENTE": pol.document_link,
                         "Email": pol.client.email if pol.client else None

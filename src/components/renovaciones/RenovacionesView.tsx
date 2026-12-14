@@ -271,6 +271,7 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
         { header: 'Agente', accessorKey: 'AGENTE' as keyof RenovacionVida },
         { header: 'Nombre', accessorKey: 'NOMBRE' as keyof RenovacionVida },
         { header: 'Promotoría', accessorKey: 'PROMOTORIA' as keyof RenovacionVida },
+        { header: 'Promotoría KC', accessorKey: 'PROMOTORIA_KC' as keyof RenovacionVida },
         {
             header: 'Prima Anual',
             accessorKey: (row: RenovacionVida) => {
@@ -322,6 +323,7 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
         { header: 'Agente', accessorKey: 'AGENTE' as keyof RenovacionGMM },
         { header: 'Nombre', accessorKey: 'NOMBRE' as keyof RenovacionGMM },
         { header: 'Promotoría', accessorKey: 'PROMOTORIA' as keyof RenovacionGMM },
+        { header: 'Promotoría KC', accessorKey: 'PROMOTORIA_KC' as keyof RenovacionGMM },
         { header: 'Estatus Renovación', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionGMM, filterChoices: ['Cancelada', 'Cliente no tomará renovacion'] },
         {
             header: 'Expediente',

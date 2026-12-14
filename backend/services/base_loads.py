@@ -16,6 +16,7 @@ from typing import Iterable
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from openpyxl import load_workbook
+from openpyxl.worksheet.table import TableColumn
 from starlette.concurrency import run_in_threadpool
 
 from config import GOOGLE_DRIVE_SOURCE_FOLDERS, METLIFE_PATHS, AARCO_PATHS
@@ -355,6 +356,80 @@ def load_allowed_agent_keys(path: Path) -> set[str]:
         workbook.close()
 
 
+KC_HEADER = "Promotoria KC"
+KC_INDEX = 15  # P in both CELAVIICO exports, before the premium fields.
+
+
+def _metlife_layout(header, expected, product):
+    columns = tuple(normalize_cell(v) for v in header)
+    has_kc = len(columns) > KC_INDEX and columns[KC_INDEX].casefold() == KC_HEADER.casefold()
+    base = columns[:KC_INDEX] + columns[KC_INDEX + 1:] if has_kc else columns
+    if base[:len(expected)] != expected:
+        raise ValueError(f"El archivo no tiene las columnas esperadas de MetLife {product}. Revisa los encabezados y la posición de Promotoria KC en P.")
+    return has_kc
+
+
+def _metlife_row(raw, width, has_kc):
+    # Keep the two GMM PRIMA columns in their original order. Carry KC after
+    # the business tuple, outside the keys used to match historical records.
+    if not has_kc:
+        return row_values(raw, width)
+    raw = row_values(raw, width + 1)
+    values = list(raw[:KC_INDEX] + raw[KC_INDEX + 1:])
+    # CELAVIICO exports numeric cells for fixed-width identifiers. In
+    # particular, Vida's policy number is a text key in the renewal database.
+    widths = {2: 10, 6: 10, 12: 5, 13: 9} if width == VIDA_BUSINESS_COLUMN_COUNT else {5: 10}
+    for index, digits in widths.items():
+        value = normalize_cell(values[index])
+        if value.isdigit():
+            values[index] = value.zfill(digits)
+    kc = normalize_cell(raw[KC_INDEX])
+    if kc.startswith("="):
+        raise ValueError("Promotoria KC debe contener nombres de promotoría.")
+    return (*values, kc)
+
+
+def _kc_counts(rows, width):
+    counts = Counter(row[width] or "Sin promotoría KC" for row in rows if len(row) > width)
+    return dict(sorted(counts.items()))
+
+
+def _has_internal_data(header, row, width):
+    return any(normalize_cell(value) for name, value in zip(header[width:], row[width:])
+               if normalize_cell(name).casefold() != KC_HEADER.casefold())
+
+
+def _write_metlife_rows(sheet, merged, incoming, business_width, width):
+    # Append KC after the CRM fields so existing formulas, links and column
+    # offsets remain valid. Older reports retain any previously imported KC.
+    if incoming and len(incoming[0]) > business_width:
+        columns = [cell.column for cell in sheet[1] if normalize_cell(cell.value).casefold() == KC_HEADER.casefold()]
+        if len(columns) > 1:
+            raise ValueError("La base contiene varias columnas Promotoria KC.")
+        kc_column = columns[0] if columns else width + 1
+        if not columns:
+            width += 1
+            sheet.cell(1, width, KC_HEADER)
+            for table in sheet.tables.values():
+                table.tableColumns.append(TableColumn(id=width, name=KC_HEADER))
+        for index, row in enumerate(incoming):
+            values = list(row_values(merged[index], width))
+            if row[business_width]:
+                values[kc_column - 1] = row[business_width]
+            merged[index] = values
+    if sheet.max_row > 1:
+        sheet.delete_rows(2, sheet.max_row - 1)
+    for row in merged:
+        sheet.append(list(row_values(row, width)))
+    ref = f"A1:{sheet.cell(1, width).column_letter}{sheet.max_row}"
+    for table in sheet.tables.values():
+        table.ref = ref
+        if table.autoFilter:
+            table.autoFilter.ref = ref
+    if sheet.auto_filter.ref:
+        sheet.auto_filter.ref = ref
+
+
 def incoming_rows(path: Path):
     workbook = load_workbook(path, read_only=True, data_only=True)
     sheet = workbook.active
@@ -362,18 +437,11 @@ def incoming_rows(path: Path):
     sheet.reset_dimensions()
     rows = sheet.iter_rows(values_only=True)
     try:
-        header = row_values(next(rows), BUSINESS_COLUMN_COUNT)
-    except StopIteration as exc:
-        workbook.close()
-        raise ValueError("El archivo cargado está vacío") from exc
-    normalized_headers = tuple(normalize_cell(value) for value in header)
-    if normalized_headers != EXPECTED_HEADERS:
-        workbook.close()
-        raise ValueError(
-            "El archivo no tiene las columnas esperadas de MetLife GMM en A:X"
-        )
-    try:
-        yield workbook, header, rows
+        header = next(rows, None)
+        if header is None:
+            raise ValueError("El archivo cargado está vacío")
+        has_kc = _metlife_layout(header, EXPECTED_HEADERS, "GMM")
+        yield workbook, header, rows, has_kc
     finally:
         workbook.close()
 
@@ -398,16 +466,18 @@ def select_incoming_rows(path: Path, allowed_keys: set[str]) -> dict:
     policy_occurrences: Counter[str] = Counter()
     period_occurrences: Counter[tuple[str, str, str]] = Counter()
 
-    for _workbook, header, rows in incoming_rows(path):
+    for _workbook, header, rows, has_kc in incoming_rows(path):
         for raw_row in rows:
             total_rows += 1
-            business = row_values(raw_row, BUSINESS_COLUMN_COUNT)
+            business = _metlife_row(raw_row, BUSINESS_COLUMN_COUNT, has_kc)
             agent_key = normalize_numeric_identifier(business[AGENT_COLUMN_INDEX])
             if agent_key not in allowed_keys:
                 continue
             filtered_rows += 1
-            normalized_business = tuple(normalize_cell(value) for value in business)
-            exact_business_rows.setdefault(normalized_business, business)
+            normalized_business = business_key(business)
+            previous = exact_business_rows.setdefault(normalized_business, business)
+            if has_kc and previous[-1] != business[-1]:
+                raise ValueError(f"Promotoria KC contradictoria en la fila {total_rows + 1} de GMM.")
             policy_number = normalized_business[POLICY_COLUMN_INDEX]
             if not policy_number:
                 continue
@@ -468,13 +538,14 @@ def preview_from_loaded_data(allowed_keys: set[str], incoming: dict, current: di
     incoming_periods = {period_key(row) for row in incoming["rows"]}
     preserved_comment_rows = sum(
         period_key(row) in incoming_periods
-        and any(normalize_cell(value) for value in row[BUSINESS_COLUMN_COUNT:])
+        and _has_internal_data(current["header"], row, BUSINESS_COLUMN_COUNT)
         for row in current["rows"]
     )
     exception_rows = [
         row for row in current["rows"] if period_key(row) not in incoming_periods
     ]
     return {
+        "promotorias_kc": _kc_counts(incoming["rows"], BUSINESS_COLUMN_COUNT),
         "allowed_agent_keys": len(allowed_keys),
         "source_rows": incoming["total_rows"],
         "rows_after_agent_filter": incoming["filtered_rows"],
@@ -577,13 +648,7 @@ def prepare_candidate_workbook(
             for index, business in enumerate(incoming_rows)
         ] + exceptions
 
-        if sheet.max_row > 1:
-            sheet.delete_rows(2, sheet.max_row - 1)
-        for merged_row in merged_rows:
-            sheet.append(list(row_values(merged_row, width)))
-        final_row = max(1, sheet.max_row)
-        for table in sheet.tables.values():
-            table.ref = f"A1:{sheet.cell(1, width).column_letter}{final_row}"
+        _write_metlife_rows(sheet, merged_rows, incoming_rows, BUSINESS_COLUMN_COUNT, width)
 
         destination.parent.mkdir(parents=True, exist_ok=True)
         workbook.save(destination)
@@ -605,13 +670,10 @@ def select_incoming_vida_rows(path: Path, allowed_keys: set[str]) -> dict:
         sheet.reset_dimensions()
         rows = sheet.iter_rows(values_only=True)
         try:
-            header = row_values(next(rows), VIDA_BUSINESS_COLUMN_COUNT)
+            header = next(rows)
         except StopIteration as exc:
             raise ValueError("El archivo cargado está vacío") from exc
-        if tuple(normalize_cell(value) for value in header) != VIDA_EXPECTED_HEADERS:
-            raise ValueError(
-                "El archivo no tiene las columnas esperadas de MetLife Vida en A:S"
-            )
+        has_kc = _metlife_layout(header, VIDA_EXPECTED_HEADERS, "Vida")
 
         total_rows = 0
         filtered_rows = 0
@@ -621,7 +683,7 @@ def select_incoming_vida_rows(path: Path, allowed_keys: set[str]) -> dict:
             if not any(normalize_cell(value) for value in raw_row):
                 continue
             total_rows += 1
-            business = row_values(raw_row, VIDA_BUSINESS_COLUMN_COUNT)
+            business = _metlife_row(raw_row, VIDA_BUSINESS_COLUMN_COUNT, has_kc)
             agent_key = normalize_numeric_identifier(business[VIDA_AGENT_COLUMN_INDEX])
             if agent_key not in allowed_keys:
                 continue
@@ -633,8 +695,8 @@ def select_incoming_vida_rows(path: Path, allowed_keys: set[str]) -> dict:
                 )
             previous = rows_by_policy.get(policy_key)
             if previous is not None:
-                if normalized_row(previous, VIDA_BUSINESS_COLUMN_COUNT) != normalized_row(
-                    business, VIDA_BUSINESS_COLUMN_COUNT
+                if normalized_row(previous, len(previous)) != normalized_row(
+                    business, len(business)
                 ):
                     raise ValueError(
                         "El reporte contiene más de una fila distinta para "
@@ -696,13 +758,11 @@ def vida_preview_from_loaded_data(
         for key in common_keys
     )
     preserved_internal_rows = sum(
-        any(
-            normalize_cell(value)
-            for value in current_by_policy[key][VIDA_BUSINESS_COLUMN_COUNT:]
-        )
+        _has_internal_data(current["header"], current_by_policy[key], VIDA_BUSINESS_COLUMN_COUNT)
         for key in common_keys
     )
     return {
+        "promotorias_kc": _kc_counts(incoming_by_policy.values(), VIDA_BUSINESS_COLUMN_COUNT),
         "allowed_agent_keys": len(allowed_keys),
         "source_rows": incoming["total_rows"],
         "rows_after_agent_filter": incoming["filtered_rows"],
@@ -759,13 +819,7 @@ def prepare_vida_candidate_workbook(
             if policy_key not in incoming_by_policy
         )
 
-        if sheet.max_row > 1:
-            sheet.delete_rows(2, sheet.max_row - 1)
-        for merged_row in merged_rows:
-            sheet.append(list(row_values(merged_row, width)))
-        final_row = max(1, sheet.max_row)
-        for table in sheet.tables.values():
-            table.ref = f"A1:{sheet.cell(1, width).column_letter}{final_row}"
+        _write_metlife_rows(sheet, merged_rows, list(incoming_by_policy.values()), VIDA_BUSINESS_COLUMN_COUNT, width)
 
         destination.parent.mkdir(parents=True, exist_ok=True)
         workbook.save(destination)

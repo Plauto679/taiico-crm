@@ -13,6 +13,7 @@ from services.base_loads import (
     file_md5,
     file_sha256,
     prepare_vida_candidate_workbook,
+    prepare_candidate_workbook,
     replace_canonical_workbook,
     select_incoming_vida_rows,
     stage_agents_workbook,
@@ -89,6 +90,32 @@ class BaseLoadsTest(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_gmm_kc_preserves_premiums_notes_and_legacy_reloads(self):
+        report = load_workbook(self.incoming)
+        sheet = report.active
+        sheet.insert_cols(16)
+        sheet["P1"] = "Promotoria KC"
+        for i in range(2, 7):
+            sheet.cell(i, 16, "CELAVI")
+            sheet.cell(i, 18, 42)
+        upload = self.incoming.with_name("kc.xlsx")
+        report.save(upload)
+        candidate = self.incoming.with_name("prepared.xlsx")
+        stats = prepare_candidate_workbook(upload, self.canonical, self.agents, candidate)
+        self.assertEqual(stats["promotorias_kc"], {"CELAVI": 3})
+        result = load_workbook(candidate)["GMM"]
+        self.assertEqual(result.tables["GMMTable"].ref, "A1:AB5")
+        self.assertEqual(result.tables["GMMTable"].tableColumns[-1].name, "Promotoria KC")
+        self.assertEqual(tuple(c.value for c in result[2][15:17]), (100, 42))
+        self.assertEqual(result["Z3"].value, "drive://100")
+        self.assertEqual(result["AB3"].value, "CELAVI")
+        prepare_candidate_workbook(self.incoming, candidate, self.agents, upload)
+        self.assertEqual(load_workbook(upload)["GMM"]["AB3"].value, "CELAVI")
+        sheet["P4"] = "TAIICO"
+        report.save(upload)
+        with self.assertRaisesRegex(ValueError, "contradictoria"):
+            build_preview(upload, self.canonical, self.agents)
 
     def test_preview_reports_filter_dedup_and_preservation(self):
         preview = build_preview(self.incoming, self.canonical, self.agents)
@@ -274,6 +301,25 @@ class VidaBaseLoadsTest(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_vida_kc_numeric_keys_and_trailing_header_space(self):
+        report = load_workbook(self.incoming)
+        sheet = report.active
+        sheet.insert_cols(16)
+        sheet["P1"] = "Promotoria KC "
+        sheet["P2"] = "EKILIBRA"
+        sheet["P3"] = "TAIICO"
+        sheet["C2"] = sheet["G2"] = 100
+        sheet["M2"] = 119
+        sheet["N2"] = 73640
+        sheet["R2"] = 8
+        report.save(self.incoming)
+        stats = prepare_vida_candidate_workbook(self.incoming, self.canonical, self.agents, self.candidate)
+        self.assertEqual(stats["promotorias_kc"], {"EKILIBRA": 1, "TAIICO": 1})
+        result = load_workbook(self.candidate)["Vida"]
+        self.assertEqual([result[k].value for k in ("C2", "G2", "M2", "N2", "P2", "Q2", "U2", "W2")],
+                         ["0000000100", "0000000100", "00119", "000073640", 100, 8, "drive://100", "EKILIBRA"])
+        self.assertIsNone(result["W4"].value)
 
     def test_prepare_matches_policy_and_agent_keys_ignoring_leading_zeroes(self):
         preview = prepare_vida_candidate_workbook(
