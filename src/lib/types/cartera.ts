@@ -14,6 +14,7 @@ export interface CarteraRecord {
     id: string;
     policy_number: string;
     current_policy_number: string | null;
+    promotoria_kc?: string;
     contractor: string;
     prospector: string;
     percentage: number;
@@ -23,4 +24,4 @@ export interface CarteraRecord {
     policy_type: string;
 }
 
-export type CarteraRecordInput = Omit<CarteraRecord, 'id'>;
+export type CarteraRecordInput = Omit<CarteraRecord, 'id' | 'promotoria_kc'>;

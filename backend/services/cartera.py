@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from functools import lru_cache
 import io
 import os
 from pathlib import Path
@@ -280,6 +281,60 @@ def _policy_text(value) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value).strip().removesuffix(".0")
+
+
+def _kc_key(value):
+    number = _policy_text(value)
+    return (number.lstrip("0") or "0") if number.isdigit() else number.upper()
+
+
+@lru_cache(maxsize=4)
+def _kc_index(path: Path, branch: str, modified_ns: int, size: int):
+    """Index the applied MetLife file, including distinct variants of one policy."""
+    workbook = load_workbook(path, read_only=True, data_only=True)
+    try:
+        sheet = workbook["GMM" if branch == "GMM" else "Vida"]
+        rows = sheet.iter_rows(values_only=True)
+        columns = {_header_key(name): i for i, name in enumerate(next(rows, ()))}
+        if "promotoria kc" not in columns:
+            return {}, {}
+        current, original = ("npoliza", "polorig") if branch == "GMM" else ("poliza_actual", "poliza_origen")
+        indexes = ({}, {})
+        for row in rows:
+            kc = str(row[columns["promotoria kc"]] or "").strip()
+            for field, index in zip((current, original), indexes):
+                number = _kc_key(row[columns[field]])
+                if number and index.setdefault(number, kc) != kc:
+                    # Never arbitrarily choose between different KC assignments.
+                    index[number] = ""
+        return indexes
+    finally:
+        workbook.close()
+
+
+def _with_metlife_kc(rows):
+    # Enrich after the SQL cache and permission checks. Never mutate cached rows
+    # or let a workbook value determine which policies the user can access.
+    by_branch = {}
+    result = []
+    for row in rows:
+        branch = row["policy_type"].upper()
+        if branch not in ("VIDA", "GMM"):
+            result.append(row)
+            continue
+        if branch not in by_branch:
+            path = Path(METLIFE_PATHS[f"RENOVACIONES_{branch}"])
+            try:
+                stat = path.stat()
+                by_branch[branch] = _kc_index(path, branch, stat.st_mtime_ns, stat.st_size)
+            except FileNotFoundError:
+                by_branch[branch] = ({}, {})
+        current, original = by_branch[branch]
+        number = _kc_key(row["policy_number"])
+        actual = _kc_key(row.get("current_policy_number")) or number
+        kc = current.get(actual, current.get(number, original.get(number, "")))
+        result.append({**row, "promotoria_kc": kc})
+    return result
 
 
 def parse_cartera_workbook(contents: bytes, insurer: str) -> list[dict]:
@@ -580,7 +635,8 @@ def get_cartera_data(
             load,
             ttl_seconds=_DATA_CACHE_TTL_SECONDS,
         ).value
-        return [row for row in rows if profile_allows_policy(profile, row.get("policy_number"))]
+        visible = [row for row in rows if profile_allows_policy(profile, row.get("policy_number"))]
+        return _with_metlife_kc(visible) if insurer_id == "metlife" else visible
     except HTTPException:
         raise
     except Exception as exc:

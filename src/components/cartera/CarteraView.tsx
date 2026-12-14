@@ -10,6 +10,8 @@ import { CarteraRecord, CarteraRecordInput } from '@/lib/types/cartera';
 import { createCarteraRecord, updateCarteraRecord, getCarteraProspectors, type CarteraProspectorOption } from '@/modules/cartera/service';
 import { exportToExcel } from '@/lib/utils/export';
 
+const kcLabel = (row: CarteraRecord) => row.promotoria_kc || 'Sin promotoría KC';
+
 interface Props { data: CarteraRecord[]; insurer: string; type: string; }
 
 const emptyRecord = (insurer: string, type: string): CarteraRecordInput => ({
@@ -67,6 +69,9 @@ export function CarteraView({ data, insurer, type }: Props) {
         if (insurer === 'Metlife' && type === 'GMM') {
             next.push({ header: 'Póliza actual', accessorKey: 'current_policy_number' });
         }
+        if (insurer === 'Metlife') {
+            next.push({ header: 'Promotoría KC', accessorKey: kcLabel, filterValue: kcLabel });
+        }
         next.push(
             { header: 'Contratante', accessorKey: 'contractor' },
             { header: 'Prospectador', accessorKey: 'prospector' },
@@ -84,13 +89,14 @@ export function CarteraView({ data, insurer, type }: Props) {
             item.policy_number,
             item.current_policy_number,
             item.carrier,
+            insurer === 'Metlife' ? kcLabel(item) : '',
             item.contractor,
             item.prospector,
             item.payment_start_date,
             Number(item.percentage || 0).toFixed(0),
             `${Number(item.percentage || 0).toFixed(0)}%`,
         ].some((value) => String(value ?? '').toLocaleLowerCase('es').includes(query)));
-    }, [generalSearch, visibleData]);
+    }, [generalSearch, visibleData, insurer]);
 
     const captureProcessedRows = useCallback((rows: CarteraRecord[]) => setExportRows(rows), []);
 
@@ -99,6 +105,7 @@ export function CarteraView({ data, insurer, type }: Props) {
             ...(insurer === 'AARCO' ? { 'Aseguradora': item.carrier || '' } : {}),
             'Póliza': item.policy_number,
             ...(insurer === 'Metlife' && type === 'GMM' ? { 'Póliza actual': item.current_policy_number || '' } : {}),
+            ...(insurer === 'Metlife' ? { 'Promotoría KC': kcLabel(item) } : {}),
             'Contratante': item.contractor,
             'Prospectador': item.prospector,
             'Inicio de pago': item.payment_start_date || '',
@@ -183,7 +190,7 @@ export function CarteraView({ data, insurer, type }: Props) {
             />
         </div>
         <div className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg bg-white shadow">
-            <DataTable data={searchedData} columns={columns} filterMode="multi-select" pageSize={150} onProcessedDataChange={captureProcessedRows} onRowClick={setEditing} className="max-h-full min-w-full overflow-auto border-0 shadow-none" />
+            <DataTable key={`${insurer}-${type}`} data={searchedData} columns={columns} filterMode="multi-select" pageSize={150} onProcessedDataChange={captureProcessedRows} onRowClick={setEditing} className="max-h-full min-w-full overflow-auto border-0 shadow-none" />
         </div>
         </>}
         {record && <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-slate-950/45 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) { setEditing(null); setCreating(false); } }}>
