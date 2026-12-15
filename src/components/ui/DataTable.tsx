@@ -12,6 +12,8 @@ export interface Column<T> {
     filterValue?: (row: T) => string | number;
     className?: string;
     enableSorting?: boolean;
+    sortValue?: (row: T) => string | number | null;
+    omitEmptyFilter?: boolean;
     enableFiltering?: boolean;
     filterChoices?: readonly string[];
 }
@@ -23,6 +25,7 @@ interface DataTableProps<T> {
     rowClassName?: (row: T) => string;
     onRowClick?: (row: T) => void;
     onProcessedDataChange?: (rows: T[]) => void;
+    multiFilterState?: [Record<string, string[]>, React.Dispatch<React.SetStateAction<Record<string, string[]>>>];
     onMultiFiltersChange?: (filters: Record<string, string[]>) => void;
     filterMode?: 'text' | 'multi-select';
     pageSize?: number;
@@ -34,8 +37,10 @@ type SortDirection = 'asc' | 'desc' | null;
 const EMPTY_FILTER_VALUE = '__TAIICO_EMPTY_FILTER_VALUE__';
 const EMPTY_FILTER_LABEL = 'Vacío';
 
-interface SortConfig<T> {
-    key: keyof T | null;
+const naturalOrder = new Intl.Collator('es-MX', { numeric: true, sensitivity: 'base' });
+
+interface SortConfig {
+    key: string | null;
     direction: SortDirection;
 }
 
@@ -61,13 +66,14 @@ function multiSelectLabel(value: string): string {
     return value === EMPTY_FILTER_VALUE ? EMPTY_FILTER_LABEL : value;
 }
 
-export function DataTable<T>({ data, columns, className, rowClassName, onRowClick, onProcessedDataChange, onMultiFiltersChange, filterMode = 'text', pageSize, contextualFilterOptions = false }: DataTableProps<T>) {
-    const [sortConfig, setSortConfig] = useState<SortConfig<T>>({ key: null, direction: null });
+export function DataTable<T>({ data, columns, className, rowClassName, onRowClick, onProcessedDataChange, multiFilterState, onMultiFiltersChange, filterMode = 'text', pageSize, contextualFilterOptions = false }: DataTableProps<T>) {
+    const [sortConfig, setSortConfig] = useState<SortConfig>({ key: null, direction: null });
     const [filters, setFilters] = useState<Record<string, string>>({});
-    const [multiFilters, setMultiFilters] = useState<Record<string, string[]>>({});
+    const localFilters = useState<Record<string, string[]>>({});
+    const [multiFilters, setMultiFilters] = multiFilterState ?? localFilters;
     const [pagination, setPagination] = useState<{ page: number; data: T[] }>({ page: 1, data });
 
-    const handleSort = (key: keyof T) => {
+    const handleSort = (key: string) => {
         let direction: SortDirection = 'asc';
         if (sortConfig.key === key && sortConfig.direction === 'asc') {
             direction = 'desc';
@@ -103,7 +109,7 @@ export function DataTable<T>({ data, columns, className, rowClassName, onRowClic
             if (right === EMPTY_FILTER_VALUE) return 1;
             return left.localeCompare(right, 'es-MX', { numeric: true, sensitivity: 'base' });
         });
-        return [columnKey(column), values];
+        return [key, column.omitEmptyFilter ? values.filter(v => v !== EMPTY_FILTER_VALUE) : values];
     })), [columns, data, multiFilters, contextualFilterOptions]);
 
     const toggleMultiFilter = (key: string, value: string) => {
@@ -148,18 +154,22 @@ export function DataTable<T>({ data, columns, className, rowClassName, onRowClic
             filtered = filtered.filter((row) => selected.includes(multiSelectValue(columnValue(column, row))));
         });
 
-        // Apply sorting
-        if (sortConfig.key && sortConfig.direction) {
-            filtered.sort((a, b) => {
-                // We only support sorting on direct keys for now to keep it simple
-                // or we need a way to resolve the value for sorting
-                const aValue = a[sortConfig.key!];
-                const bValue = b[sortConfig.key!];
-
-                if (aValue < bValue) return sortConfig.direction === 'asc' ? -1 : 1;
-                if (aValue > bValue) return sortConfig.direction === 'asc' ? 1 : -1;
-                return 0;
-            });
+        const column = columns.find(c => columnKey(c) === sortConfig.key);
+        if (column && sortConfig.direction) {
+            const factor = sortConfig.direction === 'asc' ? 1 : -1;
+            const sortValue = column.sortValue;
+            const key = column.accessorKey;
+            if (sortValue) {
+                const entries = filtered.map(row => ({ row, value: sortValue(row) }));
+                entries.sort(({ value: a }, { value: b }) => {
+                    if (a === null || b === null) return Number(a === null) - Number(b === null);
+                    return factor * (typeof a === 'number' && typeof b === 'number'
+                        ? a - b : naturalOrder.compare(String(a), String(b)));
+                });
+                filtered = entries.map(entry => entry.row);
+            } else if (typeof key !== 'function') {
+                filtered.sort((a, b) => factor * (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0));
+            }
         }
 
         return filtered;
@@ -185,23 +195,33 @@ export function DataTable<T>({ data, columns, className, rowClassName, onRowClic
                 <thead className="bg-gray-50 sticky top-0 z-10 shadow-sm">
                     <tr>
                         {columns.map((col, idx) => {
-                            const isSortable = col.enableSorting !== false && typeof col.accessorKey !== 'function'; // Only sort direct keys for now
+                            const isSortable = col.enableSorting !== false && (typeof col.accessorKey !== 'function' || !!col.sortValue);
                             const filterKey = columnKey(col);
 
                             return (
                                 <th
                                     key={idx}
+                                    aria-sort={isSortable ? sortConfig.key === filterKey ? sortConfig.direction === 'asc' ? 'ascending' : 'descending' : 'none' : undefined}
                                     className={twMerge("px-4 py-3 text-left font-medium text-gray-900 bg-gray-50 align-top", col.className)}
                                 >
                                     <div className="flex flex-col gap-2">
                                         <div
                                             className={clsx("flex items-center gap-1", isSortable && "cursor-pointer select-none hover:text-blue-600")}
-                                            onClick={() => isSortable && handleSort(col.accessorKey as keyof T)}
+                                            role={isSortable ? 'button' : undefined}
+                                            tabIndex={isSortable ? 0 : undefined}
+                                            aria-label={isSortable ? 'Ordenar por ' + col.header : undefined}
+                                            onClick={() => isSortable && handleSort(filterKey)}
+                                            onKeyDown={event => {
+                                                if (isSortable && (event.key === 'Enter' || event.key === ' ')) {
+                                                    event.preventDefault();
+                                                    handleSort(filterKey);
+                                                }
+                                            }}
                                         >
                                             {col.header}
                                             {isSortable && (
                                                 <span className="text-gray-400">
-                                                    {sortConfig.key === col.accessorKey ? (
+                                                    {sortConfig.key === filterKey ? (
                                                         sortConfig.direction === 'asc' ? <ArrowUp size={14} className="text-blue-600" /> : <ArrowDown size={14} className="text-blue-600" />
                                                     ) : (
                                                         <ArrowUpDown size={14} />

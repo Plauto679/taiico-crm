@@ -83,3 +83,97 @@ class HomeWidgetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UnifiedHomeTests(unittest.TestCase):
+    def setUp(self):
+        from database import Base
+        self.engine = create_engine('sqlite:///:memory:')
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine)
+        self.home_patch = patch('services.home_widgets.SessionLocal', self.Session)
+        self.dashboard_patch = patch('services.dashboards.SessionLocal', self.Session)
+        self.home_patch.start(); self.dashboard_patch.start()
+        self.user = profile('owner@example.com', {'clientes': 'lectura', 'dashboards': 'lectura', 'renovaciones': 'lectura'})
+
+    def tearDown(self):
+        self.home_patch.stop(); self.dashboard_patch.stop(); self.engine.dispose()
+
+    def test_migrates_existing_selections_without_changing_dashboard(self):
+        from services import home_widgets as home, dashboards
+        set_home_widgets(HomeWidgetPayload(module_keys=['clientes']), self.user)
+        dashboards.save_layout(dashboards.Layout(widgets=['renewals']), self.user)
+        self.assertEqual(home.get_home_layout(self.user)['selected'], ['indicator:renewals', 'clientes'])
+        home.set_home_layout(home.HomeLayoutPayload(items=['clientes', 'indicator:renewals']), self.user)
+        self.assertEqual(home.get_home_layout(self.user)['selected'], ['clientes', 'indicator:renewals'])
+        self.assertEqual(dashboards.preferences(self.user)['selected'], ['renewals'])
+
+    def test_empty_layout_persists_and_other_user_is_independent(self):
+        from services import home_widgets as home
+        home.set_home_layout(home.HomeLayoutPayload(items=[]), self.user)
+        self.assertEqual(home.get_home_layout(self.user)['selected'], [])
+        other = profile('other@example.com', {'clientes': 'lectura'})
+        self.assertEqual(home.get_home_layout(other)['selected'], ['clientes'])
+
+    def test_permissions_filter_saved_indicators_and_reject_forged_items(self):
+        from services import home_widgets as home
+        home.set_home_layout(home.HomeLayoutPayload(items=['indicator:renewals', 'clientes']), self.user)
+        restricted = profile(self.user.username, {'clientes': 'lectura', 'renovaciones': 'lectura'})
+        self.assertEqual(home.get_home_layout(restricted)['selected'], ['clientes'])
+        for items in [['indicator:renewals'], ['indicator:loads'], ['not-a-module']]:
+            with self.assertRaises(HTTPException) as denied:
+                home.set_home_layout(home.HomeLayoutPayload(items=items), restricted)
+            self.assertEqual(denied.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as duplicate:
+            home.set_home_layout(home.HomeLayoutPayload(items=['clientes', 'clientes']), self.user)
+        self.assertEqual(duplicate.exception.status_code, 422)
+
+    def test_sizes_persist_with_order_per_user_and_survive_older_clients(self):
+        from services import home_widgets as home
+        payload = home.HomeLayoutPayload(items=['clientes', 'indicator:renewals'], sizes={'clientes': 'wide', 'indicator:renewals': 'compact'})
+        result = home.set_home_layout(payload, self.user)
+        self.assertEqual(result['sizes'], payload.sizes)
+        self.assertEqual(home.get_home_layout(self.user)['sizes'], payload.sizes)
+        home.set_home_layout(home.HomeLayoutPayload(items=['indicator:renewals', 'clientes']), self.user)
+        self.assertEqual(home.get_home_layout(self.user)['sizes'], payload.sizes)
+        other = profile('other@example.com', {'clientes': 'lectura'})
+        self.assertEqual(home.get_home_layout(other)['sizes'], {'clientes': 'compact'})
+        restricted = profile(self.user.username, {'clientes': 'lectura'})
+        self.assertEqual(home.get_home_layout(restricted)['sizes'], {'clientes': 'wide'})
+
+    def test_invalid_sizes_and_unselected_items_are_rejected(self):
+        from services import home_widgets as home
+        from pydantic import ValidationError
+        with self.assertRaises(ValidationError):
+            home.HomeLayoutPayload(items=['clientes'], sizes={'clientes': 'huge'})
+        with self.assertRaises(HTTPException) as error:
+            home.set_home_layout(home.HomeLayoutPayload(items=['clientes'], sizes={'indicator:loads': 'wide'}), self.user)
+        self.assertEqual(error.exception.status_code, 422)
+        home.set_home_layout(home.HomeLayoutPayload(items=[], sizes={}), self.user)
+        self.assertEqual(home.get_home_layout(self.user)['sizes'], {})
+
+    def test_corner_dimensions_persist_and_stay_private(self):
+        from services import home_widgets as home
+        requested = {'clientes': {'columns': 3, 'height': 420}, 'indicator:renewals': {'columns': 2, 'height': 600}}
+        result = home.set_home_layout(home.HomeLayoutPayload(items=list(requested), dimensions=requested), self.user)
+        self.assertEqual(result['dimensions'], requested)
+        self.assertEqual(home.get_home_layout(self.user)['dimensions'], requested)
+        # A previous client which omits dimensions must preserve them.
+        home.set_home_layout(home.HomeLayoutPayload(items=list(requested), sizes={'clientes': 'wide'}), self.user)
+        self.assertEqual(home.get_home_layout(self.user)['dimensions'], requested)
+        other = profile('other@example.com', {'clientes': 'lectura'})
+        self.assertEqual(home.get_home_layout(other)['dimensions'], {})
+        restricted = profile(self.user.username, {'clientes': 'lectura'})
+        self.assertEqual(home.get_home_layout(restricted)['dimensions'], {'clientes': requested['clientes']})
+        home.set_home_layout(home.HomeLayoutPayload(items=list(requested), dimensions={}), self.user)
+        self.assertEqual(home.get_home_layout(self.user)['dimensions'], {})
+
+    def test_corner_dimensions_are_bounded_and_scoped(self):
+        from services import home_widgets as home
+        from pydantic import ValidationError
+        for columns, height in [(0, 300), (5, 300), (2, 207), (2, 1201), (2.5, 400)]:
+            with self.assertRaises(ValidationError):
+                home.HomeLayoutPayload(items=['clientes'], dimensions={'clientes': {'columns': columns, 'height': height}})
+        with self.assertRaises(HTTPException) as denied:
+            home.set_home_layout(home.HomeLayoutPayload(items=['clientes'], dimensions={'indicator:loads': {'columns': 2, 'height': 400}}), self.user)
+        self.assertEqual(denied.exception.status_code, 422)

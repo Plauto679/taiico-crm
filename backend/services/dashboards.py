@@ -13,6 +13,7 @@ from sqlalchemy import func
 from database import (SessionLocal, AgentAction, Campaign, CampaignDelivery,
                       CampaignSurveyResponse, Policy, Renewal, PolicyDocumentRetrievalRun, IngestionRun)
 from services.auth import AccessProfile
+from services import contact_gmail
 from services.authorization import require_module_access
 
 router = APIRouter(prefix='/dashboards', tags=['dashboards'])
@@ -20,8 +21,11 @@ access = require_module_access('dashboards')
 ROOT = Path(__file__).resolve().parents[2]
 log = logging.getLogger(__name__)
 CATALOG = [
+    dict(id='gmail', title='Supervisión de Gmail', module='dashboards', href='/accesos', description='Estado de los buzones, última sincronización e incidencias de Contacto con Clientes.'),
     dict(id='renewals', title='Renovaciones de cartera', module='renovaciones', href='/renovaciones', description='Semáforo de pendientes de envío de la cartera con atención directa.'),
     dict(id='pending', title='Pendientes', module='pendientes', href='/pendientes', description='Emisión, servicios y siniestros según el semáforo operativo.'),
+    dict(id='audit_claims', title='Expedientes de siniestros', module='pendientes', href='/pendientes?source=siniestros', description='Integración documental de siniestros, incluidos los históricos.'),
+    dict(id='audit_emissions', title='Expedientes de emisiones', module='pendientes', href='/pendientes?source=emision-servicios', description='Integración documental de Vida y GMM, incluidos los casos concluidos.'),
     dict(id='campaigns', title='Resultados de campañas', module='campanas', href='/campanas', description='Envíos registrados, incidencias y respuestas a encuestas.'),
     dict(id='renewal_agent', title='Agente renovador', module='renovaciones', href='/renovaciones', central=True, description='Avance y resultado de la última corrida registrada.'),
     dict(id='automations', title='Mails automáticos', module='mails_automaticos', href='/mails-automaticos', central=True, description='Programaciones habilitadas y pausadas.'),
@@ -31,7 +35,7 @@ CATALOG = [
 
 
 def allowed(profile):
-    return [dict(w) for w in CATALOG if profile.can_read(w['module']) and (not w.get('central') or profile.is_central_admin) and (w['id']!='loads' or profile.can_operate('carga_bases'))]
+    return [dict(w) for w in CATALOG if (w['id']!='gmail' or contact_gmail.manages(profile)) and profile.can_read(w['module']) and (not w.get('central') or profile.is_central_admin) and (w['id']!='loads' or profile.can_operate('carga_bases'))]
 
 
 def preferences(profile):
@@ -39,7 +43,7 @@ def preferences(profile):
     with SessionLocal() as db:
         row=db.query(AgentAction).filter(AgentAction.action_type=='dashboard_layout', AgentAction.input_payload['actor'].as_string()==profile.username).order_by(AgentAction.created_at.desc(),AgentAction.id.desc()).first()
         selected=[k for k in (row.output_payload or {}).get('widgets',[]) if k in keys] if row else [w['id'] for w in catalog]
-    return {'catalog':catalog, 'selected':selected, 'customized':row is not None, 'can_view_cobranza':profile.can_read('cobranza')}
+    return {'catalog':catalog, 'selected':selected, 'customized':row is not None}
 
 
 class Layout(BaseModel):
@@ -123,7 +127,7 @@ def automation_summary(profile):
     rows=all_automation_configs()
     days=['lunes','martes','miércoles','jueves','viernes','sábado','domingo']
     def schedule(r):
-        cadence=r['cadence']; prefix= 'Cada día' if cadence=='daily' else ('Cada '+days[r['day_of_week']] if cadence=='weekly' else 'Día '+str(r['day_of_month'])+' de cada mes')
+        cadence=r['cadence']; prefix= 'Cada día' if cadence=='daily' else ('Cada '+', '.join(days[n] for n in (r.get('days_of_week') or [r['day_of_week']])) if cadence=='weekly' else 'Día '+str(r['day_of_month'])+' de cada mes')
         return f"{prefix} · {r['hour']:02d}:{r['minute']:02d} · {r['timezone']}"
     return dict(metrics=[dict(label='Habilitadas',value=sum(bool(r['enabled']) for r in rows)),dict(label='Pausadas',value=sum(not r['enabled'] for r in rows))],items=[dict(label=r['name'],status='enabled' if r['enabled'] else 'paused',detail=schedule(r)) for r in rows],note='Estado de configuración de mails automáticos; habilitada no significa ejecutada ni entregada. El agente renovador muestra su ejecución en su propia tarjeta.')
 
@@ -172,7 +176,22 @@ def finance_summary(profile):
     return {"statements": sources}
 
 
-BUILDERS={'finance':finance_summary,'renewals':renewal_summary,'pending':pending_summary,'campaigns':campaign_summary,'renewal_agent':renewal_agent_summary,'automations':automation_summary,'loads':load_summary}
+def audit_summary(profile, source):
+    from services import expediente_api, expediente_audit as audit, pendientes
+    snapshot = audit.load(audit.ROOT / 'latest.json')
+    if not snapshot:
+        raise ValueError('Sin corte de auditoría')
+    rows = pendientes.scope_pending_rows(pendientes.load_pending_source(pendientes.SOURCES[source])['rows'],profile)
+    records = expediente_api.view(rows,snapshot,source=source)
+    counts = Counter(record['result']['state'] for record in records)
+    at = snapshot.get('claims_at',snapshot['at']) if source == 'siniestros' else snapshot['at']
+    return dict(audit=dict(counts=dict(counts),total=len(records),at=at),
+                note='Sin verificar indica que falta confirmar la carpeta o su lectura.')
+
+
+BUILDERS={'gmail':lambda profile:dict(accounts=contact_gmail.supervision(profile)),'audit_claims':lambda profile:audit_summary(profile,'siniestros'),
+          'audit_emissions':lambda profile:audit_summary(profile,'emision-servicios'),
+          'finance':finance_summary,'renewals':renewal_summary,'pending':pending_summary,'campaigns':campaign_summary,'renewal_agent':renewal_agent_summary,'automations':automation_summary,'loads':load_summary}
 
 
 @router.get('/widgets/{widget_id}')

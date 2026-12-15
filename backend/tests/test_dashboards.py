@@ -31,7 +31,7 @@ class DashboardTests(unittest.TestCase):
         service.save_layout(service.Layout(widgets=['campaigns','renewals']),self.profile)
         self.assertEqual(service.preferences(self.profile)['selected'],['campaigns','renewals'])
         other=replace(self.profile,username='someone@example.com')
-        self.assertEqual(len(service.preferences(other)['selected']),6)
+        self.assertEqual(len(service.preferences(other)['selected']),8)
         service.save_layout(service.Layout(widgets=[]),self.profile)
         self.assertEqual(service.preferences(self.profile)['selected'],[])
 
@@ -45,7 +45,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_global_operational_widgets_require_central_scope(self):
         restricted=replace(self.profile,promotorias=('OTHER',))
-        self.assertEqual({w['id'] for w in service.allowed(restricted)},{'renewals','pending','campaigns'})
+        self.assertEqual({w['id'] for w in service.allowed(restricted)},{'renewals','pending','campaigns','audit_claims','audit_emissions'})
         with self.assertRaises(HTTPException):service.save_layout(service.Layout(widgets=['renewals','renewals']),self.profile)
 
     def test_errors_do_not_look_like_zero_and_other_widgets_still_work(self):
@@ -81,3 +81,12 @@ class DashboardTests(unittest.TestCase):
         with patch('services.polizas.scoped',side_effect=scope),patch('services.renovaciones.metlife_gmm_agents',return_value=agents):
             result=service.renewal_summary(self.profile)
         self.assertEqual(result['metrics'][0]['value'],1)
+
+
+def test_gmail_catalog_and_home_permission():
+    from services import home_widgets,contact_gmail
+    profile=AccessProfile(contact_gmail.OWNER,'admin',tuple(PROMOTORIAS),'',(),{'dashboards':'lectura','accesos':'operacion'})
+    assert [w['id'] for w in home_widgets.dashboard_catalog(profile)]==['gmail']
+    assert service.allowed(replace(profile,username='admin@example.org'))==[]
+    with patch.object(contact_gmail,'supervision',return_value=[{'total':3}]):
+        assert service.get_widget('gmail',profile)['accounts']==[{'total':3}]

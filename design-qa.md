@@ -35,3 +35,9 @@ P3 follow-up: global header/footer refresh can further align full-site branding.
 No actionable P0/P1/P2 issues remain for this scope.
 
 final result: passed
+
+## TAIICO CRM · Contacto con Clientes · Etapa 2.5 · 2026-12-14
+
+Referencia funcional de Handle aportada por el usuario, capturas 1 y 2. Comparación con la ficha sintética de escritorio (1440 × 900) y móvil (390 × 844). Se conservaron el menú, los colores, la tipografía y los permisos de TAIICO. Se verificaron la línea temporal con iconos, las tarjetas desplegables, el contexto de póliza y la ficha adaptable. Los ejemplos de mensajes y notas son ficticios. QA de navegador con datos simulados, alcance y procedencia comprobados por API sobre el directorio local en modo de lectura. Sin desbordamiento horizontal en móvil. Evidencias locales en .runtime/contact25/ (detail.png, general.png, import.png y mobile.png).
+
+final result: passed
