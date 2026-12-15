@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from fastapi import HTTPException
 
 SCOPES = {
+    'finance:read': ('Consultar Finanzas: ingresos, egresos y flujo proyectado', 'finanzas'),
     'profile:read': ('Tu acceso', None),
     'clients:read': ('Consultar clientes y sus datos de contacto', 'clientes'),
     'policies:read': ('Consultar pólizas', 'polizas'),
@@ -16,7 +17,7 @@ SCOPES = {
     'receivables:write': ('Añadir seguimientos a la bitácora de cobranza', 'cobranza'),
     'pending:read': ('Consultar pendientes', 'pendientes'),
 }
-TOOLS = frozenset({'get_my_access', 'search_clients', 'list_policies', 'list_renewals', 'list_receivables', 'list_pending_items', 'get_receivable_follow_ups', 'add_receivable_follow_up'})
+TOOLS = frozenset({'get_finance_overview', 'list_finance_movements', 'get_finance_cash_flow', 'get_my_access', 'search_clients', 'list_policies', 'list_renewals', 'list_receivables', 'list_pending_items', 'get_receivable_follow_ups', 'add_receivable_follow_up'})
 
 WRITE_SCOPES = frozenset({'receivables:write'})
 

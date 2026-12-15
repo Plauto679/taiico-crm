@@ -8,6 +8,7 @@ from services import plauto_drive
 from . import operations
 from .contracts import (
     CONTRACT_VERSION, CapabilityContext, Input, NoInput, SearchInput, ClientInput,
+    FinancePeriodInput, FinanceMovementsInput, FinanceFlowInput,
     DocumentSearchInput, DocumentInput, FolderInput, LegacyDocumentInput, ContactInput,
     PolicyListInput, RenewalListInput, ReceivableListInput, PendingListInput,
     ReceivableFollowUpsInput, AddReceivableFollowUpInput,
@@ -28,6 +29,9 @@ class Capability:
 
 
 CATALOG = (
+    Capability('get_finance_overview', 'Consulta ingresos, egresos, flujo neto y saldos registrados de Finanzas entre date_from y date_to inclusivas YYYY-MM-DD, por empresa y banco. Incluye frescura de fuentes. No representa saldo bancario en vivo; revisa warnings.', FinancePeriodInput, 'finance:read', module='finanzas'),
+    Capability('list_finance_movements', 'Consulta ingresos y egresos históricos de Finanzas por fechas inclusivas YYYY-MM-DD, empresa, banco, texto y categoría. Devuelve moneda, cargos, abonos e importe neto. Sigue next_page; no infieras totales desde una página parcial.', FinanceMovementsInput, 'finance:read', module='finanzas'),
+    Capability('get_finance_cash_flow', 'Consulta proyecciones activas de Flujo y presupuesto por empresa, escenario y próximos days días (7 a 730). Mantén separado el flujo proyectado del histórico real. Sigue next_page. No registra pagos ni modifica proyecciones.', FinanceFlowInput, 'finance:read', module='finanzas'),
     Capability('get_receivable_follow_ups', 'Consulta la bitácora completa de cobranza de una póliza autorizada. METLIFE requiere VIDA/GMM; SURA y AARCO_AXA requieren GENERAL. Devuelve fechas, usuarios y seguimientos registrados.', ReceivableFollowUpsInput, 'receivables:read', module='cobranza'),
     Capability('add_receivable_follow_up', 'Añade un seguimiento solicitado por el usuario a la bitácora de cobranza. No edita notas previas, no registra pagos ni envía correos o WhatsApp. Usa un UUID request_id nuevo por seguimiento y reutiliza exactamente el mismo UUID y contenido al reintentar. La fecha y el usuario se asignan en el servidor. METLIFE requiere VIDA/GMM; otras aseguradoras GENERAL.', AddReceivableFollowUpInput, 'receivables:write', module='cobranza', operation=True),
     Capability('list_policies', 'Lista pólizas del registro autorizado. Filtros opcionales null. insurer usa el ID del registro (metlife, sura, aarco, axa). Sigue next_cursor para más resultados.', PolicyListInput, 'policies:read', module='polizas'),
@@ -102,6 +106,9 @@ def execute(name, arguments, context):
         # Do not echo passwords, injected context or sensitive input in errors.
         raise HTTPException(422, 'Argumentos inválidos para esta herramienta.') from None
     profile = context.profile
+    if name in {'get_finance_overview', 'list_finance_movements', 'get_finance_cash_flow'}:
+        from .finance import execute_finance
+        return execute_finance(name, args, context)
     if name in {'get_receivable_follow_ups', 'add_receivable_follow_up'}:
         from .receivable_follow_ups import execute_follow_up
         return execute_follow_up(name, args, context)

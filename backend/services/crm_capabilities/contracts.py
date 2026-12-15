@@ -133,3 +133,31 @@ class AddReceivableFollowUpInput(ReceivableFollowUpsInput):
         if not self.comment:
             raise ValueError('Escribe el seguimiento.')
         return self
+
+
+class FinancePeriodInput(Input):
+    company: Literal['CONSOLIDADO', 'TLA', 'TS'] = 'CONSOLIDADO'
+    bank: Literal['', 'AMEX', 'BBVA', 'BANORTE'] = ''
+    date_from: str = Field(pattern=r'^\d{4}-\d{2}-\d{2}$')
+    date_to: str = Field(pattern=r'^\d{4}-\d{2}-\d{2}$')
+
+    @model_validator(mode='after')
+    def valid_dates(self):
+        if date.fromisoformat(self.date_from) > date.fromisoformat(self.date_to):
+            raise ValueError('Periodo inválido.')
+        return self
+
+
+class FinanceMovementsInput(FinancePeriodInput):
+    search: str = Field(default='', max_length=200)
+    category: str = Field(default='', max_length=200)
+    page: int = Field(default=1, ge=1, le=100000)
+    page_size: int = Field(default=50, ge=1, le=100)
+
+
+class FinanceFlowInput(Input):
+    company: Literal['CONSOLIDADO', 'TLA', 'TS'] = 'CONSOLIDADO'
+    scenario: str = Field(default='base', min_length=1, max_length=50)
+    days: int = Field(default=90, ge=7, le=730)
+    page: int = Field(default=1, ge=1, le=100000)
+    page_size: int = Field(default=50, ge=1, le=100)

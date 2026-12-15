@@ -53,7 +53,7 @@ export function FinanceView({ initialOverview, categories }: { initialOverview: 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [scopeOpen, setScopeOpen] = useState(true);
+  const [scopeOpen, setScopeOpen] = useState(false);
 
   async function load(activeTab = tab, activeCompany = company, filters: FinanceFilters = { bank, startDate, endDate }) {
     setLoading(true); setError('');
@@ -93,10 +93,10 @@ export function FinanceView({ initialOverview, categories }: { initialOverview: 
         aria-controls="finance-scope-controls"
         className="flex w-full items-center justify-between gap-3 rounded-lg px-1 py-1 text-left text-sm font-bold text-slate-700 hover:text-emerald-700"
       >
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <SlidersHorizontal className="h-4 w-4 shrink-0" />
-          <span className="shrink-0">Filtros de periodo y banco</span>
-          {!scopeOpen && <span className="truncate text-xs font-medium text-slate-500">{startDate || endDate ? `${startDate || 'Inicio abierto'} → ${endDate || 'Fin abierto'}` : 'Todas las fechas'} · {bank || 'Todos los bancos'}</span>}
+          <span className="min-w-0">Filtros de periodo y banco</span>
+          {!scopeOpen && <span className="w-full truncate text-xs font-medium text-slate-500 sm:w-auto">{startDate || endDate ? `${startDate || 'Inicio abierto'} → ${endDate || 'Fin abierto'}` : 'Todas las fechas'} · {bank || 'Todos los bancos'}</span>}
         </span>
         <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-slate-500">
           {scopeOpen ? 'Ocultar' : 'Mostrar'}
@@ -104,8 +104,8 @@ export function FinanceView({ initialOverview, categories }: { initialOverview: 
         </span>
       </button>
       {scopeOpen && <div id="finance-scope-controls" className="mt-3 grid gap-3 border-t border-slate-200 pt-3 sm:grid-cols-2 lg:grid-cols-[minmax(150px,1fr),minmax(150px,1fr),minmax(160px,1fr),auto] lg:items-end">
-        <label className="text-xs font-semibold text-slate-600">Fecha inicial<input type="date" value={startDate} max={endDate || undefined} onChange={(event) => setStartDate(event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" /></label>
-        <label className="text-xs font-semibold text-slate-600">Fecha final<input type="date" value={endDate} min={startDate || undefined} onChange={(event) => setEndDate(event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" /></label>
+        <label className="min-w-0 text-xs font-semibold text-slate-600">Fecha inicial<input type="date" value={startDate} max={endDate || undefined} onChange={(event) => setStartDate(event.target.value)} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" /></label>
+        <label className="min-w-0 text-xs font-semibold text-slate-600">Fecha final<input type="date" value={endDate} min={startDate || undefined} onChange={(event) => setEndDate(event.target.value)} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900" /></label>
         <label className="text-xs font-semibold text-slate-600">Banco<select value={bank} onChange={(event) => setBank(event.target.value)} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"><option value="">Todos los bancos</option><option value="AMEX">AMEX</option><option value="BBVA">BBVA</option><option value="BANORTE">Banorte</option></select></label>
         <div className="flex gap-2 sm:col-span-2 lg:col-span-1"><button onClick={applyScope} disabled={!!startDate && !!endDate && startDate > endDate} className="flex-1 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40">Aplicar</button><button onClick={resetScope} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-600">Restablecer</button></div>
       </div>}
