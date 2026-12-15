@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Search } from 'lucide-react';
+import { SuraNewRecord } from './SuraNewRecord';
 import { DateRangeFilter } from '@/components/ui/DateRangeFilter';
 import { PlautoLoading } from '@/components/ui/PlautoLoading';
 import { DataTable, type Column } from '@/components/ui/DataTable';
@@ -43,13 +45,13 @@ const columns: Column<Policy>[] = [
     { header: 'Revisión', accessorKey: row => [...row.warnings, row.client_issue || ''].filter(Boolean).join(' · ') },
 ];
 
-type ViewProps = { view: 'cartera' | 'renovaciones'; startDate?: string; endDate?: string; canEditStatus?: boolean };
+type ViewProps = { view: 'cartera' | 'renovaciones'; startDate?: string; endDate?: string; canEditStatus?: boolean; creating?: boolean; onCloseCreate?: () => void };
 
 export function SuraEmissionView(props: ViewProps) {
     return <EmissionContent key={`${props.view}:${props.startDate}:${props.endDate}`} {...props} />;
 }
 
-function EmissionContent({ view, startDate, endDate, canEditStatus = false }: ViewProps) {
+function EmissionContent({ view, startDate, endDate, canEditStatus = false, creating = false, onCloseCreate }: ViewProps) {
     const isRenewals = view === 'renovaciones';
     const [rows, setRows] = useState<Policy[]>([]);
     const [processedRows, setProcessedRows] = useState<Policy[]>([]);
@@ -109,15 +111,19 @@ function EmissionContent({ view, startDate, endDate, canEditStatus = false }: Vi
             'Fin vigencia': row.end_date, 'Estatus reportados': row.statuses.join(' · '),
             'Motivo pendiente': row.pending_reason || '', 'Fecha de envío': row.sent_at || '', 'Enviado a': (row.sent_to || []).join(', '), 'RFC cliente': row.client_rfc || '', 'Expediente único': row.expediente_url || '', 'Archivo': row.source.filename })), `SURA-emision-${view}.xlsx`);
     }
-    return <section className={`flex h-full min-h-0 flex-col gap-3 ${isRenewals ? '' : 'overflow-auto rounded-xl bg-white p-4 text-slate-900'}`}>
+    const exportButton = <button className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50" disabled={busy || !!error || !processedRows.length} onClick={exportRows}><Download className="h-4 w-4" />Exportar Excel</button>;
+    return <section className={`flex h-full min-h-0 flex-col ${isRenewals ? 'gap-3' : 'gap-4'}`}>
         {!isRenewals && <>
-            <h2 className="text-lg font-semibold">Cartera SURA · Emisiones y documentos</h2>
-            <p className="text-sm text-slate-600">Una fila por póliza. Los tipos de riesgo son atributos de la misma póliza y no generan registros adicionales.</p>
-            {latest && <p className="text-xs text-slate-500">Última carga: {latest.filename} · {new Date(latest.applied_at).toLocaleString('es-MX')}</p>}
+            <div className="flex flex-none justify-end">{exportButton}</div>
+            <div className="relative w-full max-w-2xl flex-none">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+                <input type="search" aria-label="Buscar cliente o póliza" placeholder="Buscar cliente o póliza…" value={search} onChange={e => setSearch(e.target.value)} className="w-full rounded-lg border border-white/40 bg-white py-2.5 pl-11 pr-4 text-sm text-slate-900 shadow-sm outline-none placeholder:text-slate-400 focus:border-blue-300 focus:ring-2 focus:ring-blue-200" />
+            </div>
         </>}
+        {isRenewals && <>
         <div className="flex flex-none flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3 text-slate-900 shadow-sm">
             {isRenewals && <DateRangeFilter compact initialStartDate={startDate} initialEndDate={endDate} startLabel="Fin Vigencia desde" endLabel="Fin Vigencia hasta" />}
-            <label className="text-sm">Ramo / tipo de riesgo<select disabled={!risks.length || busy} value={risk} onChange={e => setRisk(e.target.value)} className="mt-1 block rounded-md border border-slate-300 bg-white p-2"><option value="">{risks.length ? 'Todos los ramos' : 'Sin riesgos cargados'}</option>{risks.map(r => <option key={r} value={r}>{r === 'Home' ? 'Home · Casa' : r}</option>)}</select></label>
+            {isRenewals && <label className="text-sm">Ramo / tipo de riesgo<select disabled={!risks.length || busy} value={risk} onChange={e => setRisk(e.target.value)} className="mt-1 block rounded-md border border-slate-300 bg-white p-2"><option value="">{risks.length ? 'Todos los ramos' : 'Sin riesgos cargados'}</option>{risks.map(r => <option key={r} value={r}>{r === 'Home' ? 'Home · Casa' : r}</option>)}</select></label>}
             <input aria-label="Buscar cliente o póliza" placeholder="Buscar cliente o póliza…" value={search} onChange={e => setSearch(e.target.value)} className="min-w-48 flex-1 rounded-md border border-slate-300 p-2 text-sm" />
             <button className="rounded-md bg-gray-100 px-3 py-2 text-sm" onClick={() => { setBusy(true); setError(''); setRefresh(n => n + 1); }} disabled={busy}>Actualizar</button>
         </div>
@@ -126,15 +132,17 @@ function EmissionContent({ view, startDate, endDate, canEditStatus = false }: Vi
                 <span className="border-b-2 px-2 py-1.5 text-sm font-medium">{isRenewals ? 'SURA Renovaciones' : 'Cartera SURA'}</span>
                 <span className="text-sm opacity-80">{processedRows.length} pólizas</span>
             </div>
-            <button className="rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" disabled={busy || !!error || !processedRows.length} onClick={exportRows}>Exportar Excel</button>
+            {exportButton}
         </div>
-        {error && <p role="alert" className="text-red-700">{error}</p>}
+        </>}
+        {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-700">{error}</p>}
         {!!excludedDates && !busy && <p className="text-sm text-amber-800">{excludedDates} pólizas sin una vigencia válida requieren revisión en Cartera y no se incluyen en esta lista.</p>}
         {busy ? <PlautoLoading compact label="Cargando reporte de emisión…" /> : !error && <>
 
-            {!rows.length && <p className="text-sm text-slate-600">{latest ? 'No hay pólizas con fin de vigencia en el periodo seleccionado.' : 'Todavía no hay un reporte aplicado. Cárgalo desde Carga de bases → SURA.'}</p>}
+            {!rows.length && <p className="rounded-lg bg-white p-3 text-sm text-slate-600">{latest ? 'No hay pólizas con fin de vigencia en el periodo seleccionado.' : 'Todavía no hay un reporte aplicado. Cárgalo desde Carga de bases → SURA.'}</p>}
             <div className="min-h-48 flex-1 overflow-auto rounded-lg border border-gray-200 bg-white text-slate-900"><DataTable filterMode="multi-select" data={filtered} columns={visibleColumns} pageSize={50} onProcessedDataChange={setProcessedRows} onRowClick={row => { setDetail(null); setSelectedId(row.id); }} /></div>
         </>}
+        {!isRenewals && creating && onCloseCreate && <SuraNewRecord onClose={onCloseCreate} onSaved={() => { onCloseCreate(); setBusy(true); setError(''); setRefresh(n => n + 1); }} />}
         {isRenewals && selectedId && detail && <EditStatusModal
             key={detail.id} isOpen onClose={() => setSelectedId('')} onSave={saveRenewal}
             readOnly={!canEditStatus} documentReadOnly

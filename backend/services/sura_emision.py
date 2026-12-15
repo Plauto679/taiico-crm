@@ -6,7 +6,7 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import defer
 from starlette.concurrency import run_in_threadpool
 
@@ -233,3 +233,76 @@ def update_renewal_status(policy_id: str, request: RenewalStatusRequest,
             override.updated_by = profile.username
         db.commit()
         return {'status': status}
+
+
+class ManualPolicyRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
+    office: str = Field(min_length=1, max_length=50, pattern=r'^[A-Za-z0-9]+$')
+    branch: str = Field(min_length=1, max_length=50, pattern=r'^[A-Za-z0-9]+$')
+    policy_number: str = Field(min_length=1, max_length=100, pattern=r'^[A-Za-z0-9-]+$')
+    contractor: str = Field(min_length=1, max_length=200)
+    start_date: date
+    end_date: date
+    risk_types: list[str] = Field(min_length=1, max_length=30)
+    agent_code: str = Field(min_length=1, max_length=50, pattern=r'^[A-Za-z0-9]+$')
+
+    @model_validator(mode='after')
+    def validate_values(self):
+        if self.start_date > self.end_date:
+            raise ValueError('Fin vigencia debe ser igual o posterior a Inicio vigencia')
+        self.risk_types = list(dict.fromkeys(r.strip() for r in self.risk_types))
+        if any(not r or len(r) > 200 for r in self.risk_types):
+            raise ValueError('Indica tipos de riesgo válidos')
+        return self
+
+
+@router.post('/records', status_code=201)
+def create_manual_policy(payload: ManualPolicyRequest,
+                         profile=Depends(require_module_access('cartera', operation=True))):
+    """Create a new SURA policy using the same parser and archive as imports."""
+    import fcntl
+    from openpyxl import Workbook
+    from services.base_loads import staging_root
+    from services.sura_clients import sync_policy_clients
+    from services.sura_document_registry import with_documents
+    require_insurer_access(profile, 'SURA')
+    # Explicit check also protects direct invocations of this service.
+    if not profile.can_operate('cartera'):
+        raise HTTPException(403, 'No tienes permiso para registrar pólizas')
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = 'Registro manual'
+    sheet.append(['OFICINA', 'RAMO', 'POLIZA', 'INICIO VIGENCIA', 'FIN VIGENCIA',
+                  'CONTRATANTE', 'TIPO DE RAMO', 'EMISION NETA', 'PRIMA ANUALIZADA', 'CVE. AGENTE', 'ESTATUS'])
+    for risk in payload.risk_types:
+        sheet.append([payload.office, payload.branch, payload.policy_number, payload.start_date, payload.end_date,
+                      payload.contractor, risk, None, None, payload.agent_code, 'Registro manual'])
+    # User-entered text is data, including names beginning with an equals sign.
+    for row in sheet:
+        for cell in row:
+            if isinstance(cell.value, str):
+                cell.data_type = 's'
+    output = io.BytesIO()
+    workbook.save(output)
+    workbook.close()
+    content = output.getvalue()
+    parsed = parse_workbook(io.BytesIO(content))
+    policy = parsed['policies'][0]
+    if not allowed(profile, policy):
+        raise HTTPException(403, 'La clave de agente no pertenece a tu alcance')
+    with (staging_root() / 'sura-emision-apply.lock').open('a') as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            with SessionLocal() as db:
+                loads = applied_loads(db)
+                if policy['id'] in with_documents(db, policies_from(loads)):
+                    raise HTTPException(409, 'La póliza ya existe en SURA; no se creó un duplicado')
+                load = SuraEmissionLoad(filename='Registro manual SURA.xlsx',
+                    sha256=hashlib.sha256(content).hexdigest(), created_by=profile.username,
+                    original=content, parsed=parsed, base_revision=revision(loads), applied_at=datetime.utcnow())
+                db.add(load)
+                sync_policy_clients(db, [policy], profile=profile)
+                db.commit()
+                return {'id': policy['id'], 'policy_key': policy['policy_key']}
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)

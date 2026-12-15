@@ -11,7 +11,7 @@ Para una emisión nueva por captura directa, selecciona **Registrar Pendiente**.
 
 Abre la fila → **Integración del expediente**. Si falta RFC, completa **Detalle e historial** con el dato verificado. Si falta carpeta, usa **Crear carpeta**. Carga los archivos en su categoría y vuelve a abrirlos para comprobar legibilidad y pertenencia.
 
-| Evidencia | Cotejo propuesto |
+| Evidencia | Revisión propuesta |
 |---|---|
 | Solicitud Única Digital (SUD) | Folio, fecha, contratante, asegurados, producto y datos de agente. Identifica la versión y el canal. |
 | Carta de firma SUD Sign Now | Mismo folio, participantes, fechas y posibilidad de verificar las firmas. Un trazo visible no acredita autenticidad. |
@@ -23,12 +23,12 @@ Abre la fila → **Integración del expediente**. Si falta RFC, completa **Detal
 
 Estas son categorías del CRM. Para FRONT queda por acordar qué archivo sustituye a la SUD y qué evidencia acredita la firma. Antes de pedir una nueva firma o imprimir, revisa el soporte digital con Flor.
 
-## 3. Cotejo y seguimiento
+## 3. Revisión y seguimiento
 
 - Compara cada valor con la página original y registra persona, documento, página, diferencia y acción. Separa contratante, titular, dependientes, agente y emisor del comprobante.
-- Según la propuesta de Flor, coteja nombre y clave del agente, oficina CDMX, promotoría 119, participación inicialmente del 100 % editable y ambos correos con el del agente. Confirma cesiones y el catálogo de claves antes de corregir diferencias. Son criterios propuestos, pendientes de automatizar.
+- Según la propuesta de Flor, revisa nombre y clave del agente, oficina CDMX, promotoría 119, participación inicialmente del 100 % editable y ambos correos con el del agente. Confirma cesiones y el catálogo de claves antes de corregir diferencias. Son criterios propuestos, pendientes de automatizar.
 - Si falta algo, usa **Guardar seguimiento** para dejar fecha, faltante concreto, responsable y próximo paso. Ejemplo — “14 dic · Carta sin folio legible. Agente enviará copia completa. Revisar el 15 dic”. Actualiza el estatus y conserva la evidencia al resolverlo.
-- Si el trámite se originó en Mesa, utiliza **Enviar a revisión** y **Abrir cotejo**. Para devolver, indica motivo, campo o documento y acción requerida. Solo en un trámite real listo para registrar usa **Validar y registrar en Pendientes**. Verifica el vínculo, responsable y carpeta. El ingreso en SUD o FRONT se gestiona por separado.
+- Si el trámite se originó en Mesa, utiliza **Enviar a revisión** y **Abrir revisión**. Para devolver, indica motivo, campo o documento y acción requerida. Solo en un trámite real listo para registrar usa **Validar y registrar en Pendientes**. Verifica el vínculo, responsable y carpeta. El ingreso en SUD o FRONT se gestiona por separado.
 - Al recibir respuesta, registra fecha, folio, resultado y siguiente acción. Al emitir, verifica la póliza, adjunta el soporte y actualiza el estatus. Un expediente con archivos todavía requiere revisión de contenido.
 
 ## Prueba con Flor
@@ -42,8 +42,8 @@ Referencias internas — configuración de Mesa y Pendientes, Manual del Agente 
 1. En **Nueva solicitud**, elige Emisión GMM · Persona física. Selecciona el agente si hay varias opciones y marca antigüedad solo si se solicita. El primer archivo fija el trámite.
 2. Usa **Subir archivo** en cada categoría. Selecciona ambas identificaciones juntas o usa **Agregar otro**. Para el expediente 85 usa los seis archivos de la carpeta 01. No captures nombre, RFC ni producto.
 3. Si hay indicaciones para el equipo, escríbelas en **Observaciones para TAIICO**. Pulsa **Enviar a revisión** para guardar las notas, iniciar la lectura automática y solicitar el aviso por correo a Yola. En Siniestros el aviso va a Dayana. Los mensajes incluyen un enlace al expediente. Las observaciones y archivos se consultan dentro del CRM.
-4. Abre el expediente desde el correo o desde la bandeja. El primer administrativo con permiso de operación que pulsa **Abrir cotejo** queda a cargo. Los demás administrativos con permiso de operación en Pendientes para esa promotoría pueden confirmar y editar valores en **Abrir cotejo**. La validación final y la devolución quedan a cargo de quien inició el cotejo. Si dos personas cambian el mismo dato, vuelve a revisarlo antes de guardar. Revisa la SUD, la carta, las identificaciones, el comprobante y la cotización. Selecciona un valor para ubicarlo en el original. Si hay varias coincidencias, comprueba cuál corresponde. La palomita confirma la lectura original sin asignar una persona. El lápiz permite corregir el valor y registrar el motivo. También puedes asignar el rol de la persona o descartar un dato. El historial conserva la lectura y las decisiones anteriores.
-5. Revisa primero la fecha de emisión del comprobante. Si supera tres meses a la recepción, se agrega un aviso a **Notas del cotejo para el agente** y puedes continuar. Verifica por separado las fechas futuras. Comprueba la fecha manualmente si el visor no logra identificarla. La fecha de impresión y la fecha de pago no sustituyen la de emisión.
+4. Abre el expediente desde el correo o desde la bandeja. El primer administrativo con permiso de operación que pulsa **Abrir revisión** queda a cargo. Los demás administrativos con permiso de operación en Pendientes para esa promotoría pueden confirmar y editar valores en **Abrir revisión**. La validación final y la devolución quedan a cargo de quien inició la revisión. Si dos personas cambian el mismo dato, vuelve a revisarlo antes de guardar. Revisa la SUD, la carta, las identificaciones, el comprobante y la cotización. Selecciona un valor para ubicarlo en el original. Si hay varias coincidencias, comprueba cuál corresponde. La palomita confirma la lectura original sin asignar una persona. El lápiz permite corregir el valor y registrar el motivo. También puedes asignar el rol de la persona o descartar un dato. El historial conserva la lectura y las decisiones anteriores.
+5. Revisa primero la fecha de emisión del comprobante. Si supera tres meses a la recepción, se agrega un aviso a **Notas de la revisión para el agente** y puedes continuar. Verifica por separado las fechas futuras. Comprueba la fecha manualmente si el visor no logra identificarla. La fecha de impresión y la fecha de pago no sustituyen la de emisión.
 6. Edita los hallazgos y pulsa **Guardar notas**. Son independientes de las observaciones de entrada del agente. **Preparar correo al agente** abre tu aplicación de correo. Verifica el destinatario y el texto antes de enviar. También puedes copiar las notas.
-7. Cuando termines de cotejar los datos de todos los archivos, revisa las comparaciones entre campos. Se usa la última decisión guardada. Las discrepancias marcadas como error requieren resolución antes de validar.
+7. Cuando termines de revisar los datos de todos los archivos, revisa las comparaciones entre campos. Se usa la última decisión guardada. Las discrepancias marcadas como error requieren resolución antes de validar.
 8. Al **Volver al expediente**, revisa el nombre, RFC y producto propuestos. Corrige o completa lo necesario y pulsa **Confirmar datos del expediente**. Para la prueba utiliza **Solicitar corrección**. Evita **Validar y registrar en Pendientes** porque crea un registro operativo real.

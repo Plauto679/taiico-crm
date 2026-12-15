@@ -316,3 +316,43 @@ def test_latest_upload_ignores_previews_and_requires_upload_access(sessions):
     profile.can_read = lambda _: True
     with patch.object(svc, 'require_insurer_access', side_effect=HTTPException(403, 'insurer denied')):
         assert TestClient(app).get('/sura-emision/latest').status_code == 403
+
+
+def test_manual_policy_persists_in_same_table_and_rejects_duplicates(sessions, tmp_path):
+    from services.auth import AccessProfile
+    profile = AccessProfile('test@example.com', 'admin', ('TAIICO',), '', ('SURA',), {'cartera': 'operacion'})
+    payload = svc.ManualPolicyRequest(office='019', branch='430', policy_number='000123',
+        contractor='Cliente manual', start_date=date(2026, 1, 1), end_date=date(2027, 1, 1),
+        risk_types=['Home', 'Casualty'], agent_code='002015')
+    with patch.object(svc, 'SessionLocal', sessions), patch('services.base_loads.staging_root', return_value=tmp_path):
+        result = svc.create_manual_policy(payload, profile)
+        rows = svc.list_policies(profile=profile)['rows']
+        assert len(rows) == 1 and rows[0]['id'] == result['id']
+        assert rows[0]['risk_types'] == ['Casualty', 'Home']
+        assert rows[0]['contractors'] == ['Cliente manual']
+        assert rows[0]['client_id']
+        detail = svc.policy_detail(result['id'], profile=profile)
+        assert detail['source']['filename'] == 'Registro manual SURA.xlsx'
+        assert detail['statuses'] == ['Registro manual']
+        with pytest.raises(HTTPException) as duplicate:
+            svc.create_manual_policy(payload, profile)
+        assert duplicate.value.status_code == 409
+        assert len(svc.list_policies(profile=profile)['rows']) == 1
+        with patch.object(svc, 'allowed', return_value=False):
+            with pytest.raises(HTTPException) as denied:
+                svc.create_manual_policy(payload.model_copy(update={'policy_number': '000456'}), profile)
+            assert denied.value.status_code == 403
+        from dataclasses import replace
+        with pytest.raises(HTTPException) as readonly:
+            svc.create_manual_policy(payload, replace(profile, module_permissions={'cartera': 'lectura'}))
+        assert readonly.value.status_code == 403
+
+
+def test_manual_policy_rejects_invalid_dates_and_blank_risks():
+    from pydantic import ValidationError
+    values = dict(office='019', branch='430', policy_number='000123', contractor='Cliente',
+        start_date=date(2027, 1, 1), end_date=date(2026, 1, 1), risk_types=['Home'], agent_code='002015')
+    with pytest.raises(ValidationError):
+        svc.ManualPolicyRequest(**values)
+    with pytest.raises(ValidationError):
+        svc.ManualPolicyRequest(**{**values, 'end_date': date(2028, 1, 1), 'risk_types': [' ']})
