@@ -1,14 +1,12 @@
 # Mesa de control con Plauto
 
-Actualización y despliegue: 9 de noviembre de 2026. URL: https://taiico-crm.com/mesa-control
+Actualización del 14 de diciembre de 2026 · [Mesa de Control](https://taiico-crm.com/mesa-control)
 
-## Piloto privado en producción
+## Cotejo compartido
 
-`MESA_OWNER_USERNAME` está configurado exclusivamente con `alberto.alfaro@taiico.com`. Si falta esa variable, el módulo queda cerrado. No es una lista ni habilita implícitamente a otros administradores. Todos los endpoints exigen esa identidad además de los permisos y el alcance de Pendientes.
+Los administrativos con acceso a Pendientes consultan las revisiones de sus promotorías. Con permiso de operación pueden confirmar y editar datos extraídos durante el cotejo. El historial conserva el autor y la lectura original. La persona que inició la revisión conserva la validación final, la confirmación general del expediente y la devolución. Los permisos del lector y el alta del piloto siguen separados.
 
-El endpoint de sesión publica `mesa_access` para ocultar los enlaces a otras cuentas. La página también comprueba la sesión en servidor y redirige a Sin acceso; la API devuelve 403. Se verificó con el usuario autorizado y otra cuenta administrativa real, localmente y por HTTPS. La redirección de Next puede viajar dentro de una respuesta HTML 200 en streaming; el navegador termina en `/sin-acceso` sin renderizar la mesa.
-
-La revisión administrativa permanece implementada, pero durante el piloto solo Alberto puede realizarla. Ampliar el acceso requiere una decisión explícita posterior; no se habilitaron cuentas de colaboradores.
+Los comprobantes vencidos generan un aviso editable. Guardar las notas no envía correo. Consulta la [guía de Emisión GMM](GUIA_EMISION_GMM_PF.md) para la preparación manual del mensaje.
 
 ## Expedientes y carpetas existentes
 
@@ -296,3 +294,39 @@ desbordamiento. Pamela/Flor y endpoint verificados por HTTPS; anónimo bloqueado
 
 La vista expone los candidatos disponibles; no integra todavía al CRM el prototipo
 local de JSON fiscal ni la reconstrucción de entregas históricas de Pendientes.
+
+### Cotejo administrativo de Emisión GMM · 14 de diciembre de 2026
+
+En el piloto, quien prepara el trámite guarda la solicitud, carga cada soporte en su categoría y pulsa **Enviar a revisión**. El administrativo usa **Actualizar bandeja**, selecciona el expediente por nombre y código y pulsa **Tomar revisión y cotejar**. La lectura se solicita al abrir cada archivo. Se puede cambiar de documento, página o zoom y consultar las decisiones anteriores. Los XML quedan fuera del visor.
+
+Cada decisión requiere persona y rol. Corregir o descartar requiere motivo. La decisión anota la evidencia, conserva la captura y mantiene la revisión activa para quien la tomó. Editar datos o agregar documentos vuelve a abrir la preparación. Tras la primera decisión se reutiliza la lectura completa de servidor únicamente si coinciden la versión del extractor y el SHA-256 verificado contra Drive. Cerrar el visor no guarda decisiones sin confirmar.
+
+Para la prueba, salir con **Volver al expediente** y usar **Solicitar corrección** con motivo, campo y explicación. **Validar y registrar en Pendientes** es una operación real. Los expedientes creados y documentos adjuntos en el piloto se conservan aunque no se valide.
+
+Despliegue en .next-mesa-cotejo-20261214, sin migraciones ni cambio de accesos. Pruebas de Mesa (75), compilación, lint de los dos componentes, navegación con documentos sintéticos y verificación HTTPS. Respaldo del frontend anterior y comprobaciones en .runtime/mesa-cotejo-dec.
+
+### Ingreso documental · 14 de diciembre de 2026
+
+Las nuevas solicitudes se abren con la primera carga. Elegir trámite, agente si hay varias opciones, y la variante que determina los requisitos. En Emisión GMM persona física se solicitan cinco categorías y dos adicionales si hay reconocimiento de antigüedad. Se permiten varias identificaciones. Reembolso y cirugía distinguen inicial o complemento. Pago directo agrega la etapa hospitalaria. Administración completa las condiciones y puede devolver el expediente para solicitar soportes que resulten necesarios. La captura anterior se mantiene en los expedientes existentes.
+
+El agente puede entregar el conjunto de documentos sin nombre, RFC o producto. La bandeja identifica el caso por código. Al tomar la revisión de Emisión, Mesa lee la última SUD y la última cotización, propone datos con página de origen y abre el cotejo. El nombre se propone desde etiquetas del bloque inicial del contratante y el RFC desde las primeras dos páginas cuando es único. Los productos reconocidos dependen de las etiquetas o menciones disponibles. Si las dos fuentes sugieren productos diferentes, se deja la resolución al revisor. Al salir del visor, comparar y pulsar **Confirmar datos del expediente**. Las decisiones individuales del visor registran evidencia y las correcciones de la ficha se hacen al confirmar los datos. En Siniestros, la ficha administrativa sigue requiriendo captura y cotejo manual.
+
+Los originales sin vincular se guardan en el servidor, en MESA_INTAKE_DIR (por defecto .runtime/mesa-intake, privado, fuera de Git). Conservar este directorio junto con la base de datos al respaldar y restaurar. No hay caducidad automática de pruebas ni de expedientes devueltos. La validación requiere confirmación del administrativo asignado y requisitos completos. Solo entonces se transfieren los archivos a Drive por RFC, con verificación de contenido y recuperación por identificador en reintentos. Las copias locales se eliminan tras guardar la referencia de Drive en SQL. Si falla el registro, atender el aviso de reintento sin crear un expediente nuevo.
+
+Versión .next-mesa-ingreso-20261214. Verificados los cuatro listados por HTTPS, 80 pruebas de Mesa y carga de seis PDF del caso 85 en entorno local aislado con revisión y confirmación. No se generaron registros de producción en la prueba.
+
+### Identificaciones, carta y cotización · 14 de diciembre de 2026
+
+En la carga documental de Emisión GMM se cuenta cada identificación. Adjuntar un archivo por persona con ambas caras. Usar **Agregar otra identificación** para incorporar las demás antes de entregar o al corregir. Las observaciones para TAIICO se guardan al enviar y se muestran a la revisora. Si el trámite ya está en revisión, solicitar corrección y volver a enviar el mismo expediente.
+
+La revisión requiere identificar a la persona y verificar visualmente el cotejo, ambas caras, legibilidad y bordes. Los indicios OCR de leyenda, anverso, reverso y texto junto al borde son alertas. El domicilio completo debe coincidir con la solicitud para poder prescindir del comprobante. En otro caso, la revisora vincula un comprobante verificado por identificación. La validación queda bloqueada con revisiones faltantes o negativas. Si se corrige una copia dañada, marcarla como sustituida únicamente por la nueva identificación de la misma persona.
+
+La categoría **Carta Firma SUD** también reconoce cargas anteriores de Sign Now. La lectura de la carta física identifica campos por etiquetas y posición de las columnas, distingue el folio y la fecha de la entrevista y mantiene las firmas para inspección humana. La cotización reconoce el formato de venta nueva y desglosa solicitantes. No se garantiza la lectura de variantes, manuscritos ni documentos ilegibles. Las nuevas lecturas se obtienen al abrir cada archivo, sin sustituir decisiones anteriores.
+
+Versión .next-mesa-lectura-20261214. Pruebas aisladas con dos identificaciones, carta física y cotización, 82 pruebas de Mesa y verificación de lectura sin modificar el expediente del piloto.
+
+### Lector y reglas de Mesa de Control · 14 de diciembre de 2026
+
+El [manual de configuración](LECTOR_REGLAS_MESA.md) describe las variantes por ramo y documento, las muestras, el editor de campos y la publicación. El titular administra por separado el acceso de operadores administrativos del piloto. El servidor exige autorización en cada lectura, prueba, cambio e historial. No se otorgó acceso a terceros.
+
+La ruta /mesa-control/lector es independiente del alta de expedientes. No utiliza automáticamente expedientes de clientes como muestras. El catálogo de ejemplo no se activa por abrir el módulo. Tras publicar, cada nueva toma de revisión de Emisión GMM guarda una copia de la configuración de ese momento y la fecha del envío en horario de Ciudad de México. Los errores bloquean la validación y las ambigüedades requieren revisión administrativa. Las decisiones sobre los valores configurados se cotejan contra la versión del documento y pueden cambiar la evaluación sin alterar el original. Los expedientes que se encontraban en revisión antes de la publicación quedan sin cambios.

@@ -51,3 +51,43 @@ def render_page(content, page):
         raise HTTPException(422, 'No se pudo mostrar la página. Consulta el documento original.') from None
     finally:
         _LOCK.release()
+
+
+def studio_page(content, page):
+    """Page image plus normalized native PDF word coordinates for the reader."""
+    import base64
+    import re
+    raster=render_page(content,page)
+    out=io.BytesIO()
+    with Image.open(io.BytesIO(raster)) as image:
+        image.thumbnail((1800,1800))
+        image.save(out,format='JPEG',quality=87)
+    result={'image':base64.b64encode(out.getvalue()).decode('ascii'),'words':[]}
+    if not content.startswith(b'%PDF-'):
+        return result
+    with _LOCK, pdfium.PdfDocument(content) as doc:
+        pdf=doc[page-1]
+        try:
+            if pdf.get_rotation():
+                return result
+            left,bottom,right,top=pdf.get_bbox()
+            text=pdf.get_textpage()
+            try:
+                count=text.count_chars()
+                if not 0<count<=40000:
+                    return result
+                raw=text.get_text_range(0,count)
+                if len(raw)!=count:
+                    return result
+                for word in re.finditer(r'\S+',raw):
+                    boxes=[text.get_charbox(i) for i in range(*word.span())]
+                    x=min(b[0] for b in boxes)
+                    y=max(b[3] for b in boxes)
+                    result['words'].append(dict(text=word.group(),x=(x-left)/(right-left),
+                        y=(top-y)/(top-bottom),width=(max(b[2] for b in boxes)-x)/(right-left),
+                        height=(y-min(b[1] for b in boxes))/(top-bottom)))
+            finally:
+                text.close()
+        finally:
+            pdf.close()
+    return result

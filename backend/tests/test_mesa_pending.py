@@ -29,6 +29,7 @@ def setup(monkeypatch, tmp_path):
     item=SimpleNamespace(id=str(uuid4()),status='validated',revision=5,history=[],folder_id='mesa-folder',
         promotoria='TAIICO',agent_rfc='AGENTE1',data={'workflow':'emision_gmm','client_name':'Cliente Ficticio','rfc':'BBBB900101AB1','given_names':'CLIENTE','paternal_surname':'FICTICIO','product':'MédicaLife Familiar'})
     profile=AccessProfile(username='reviewer@test.example',role='admin',promotorias=('TAIICO',),rfc='',aseguradoras=('METLIFE',),module_permissions={'pendientes':'operacion'})
+    monkeypatch.setattr(pending, 'list_access_profiles', lambda: [profile])
     memory={'content':workbook(source),'uploads':0,'timeout':False}
     class Drive:
         def files(self):return self

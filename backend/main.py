@@ -7,7 +7,9 @@ from services import dashboards, polizas, cobranza, renovaciones, cumpleanos, cu
 from services.agent_scope import profile_allows_insurer
 from services import agent_statements, renewal_mail_drafts
 from services import sura_emision
-from services.mesa_access import mesa_available
+from services.mesa_access import mesa_visible
+from services import mesa_rules, mesa_dispatch
+from contextlib import asynccontextmanager
 from services.login_security import login_rate_limiter, secure_cookie_for
 from services.authorization import current_access_profile, require_module_access
 from services.session_auth import (
@@ -21,7 +23,19 @@ from database import engine
 from services.performance import begin_request, end_request, install_sqlalchemy_timing, log_request, server_timing
 
 is_production = os.getenv("TAIICO_ENV", "development").strip().casefold() == "production"
+
+
+@asynccontextmanager
+async def lifespan(app):
+    stop_mesa = mesa_dispatch.start_worker()
+    try:
+        yield
+    finally:
+        stop_mesa.set()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="TAIICO CRM API",
     docs_url=None if is_production else "/docs",
     redoc_url=None if is_production else "/redoc",
@@ -198,8 +212,9 @@ async def session(profile=Depends(current_access_profile)):
         "rfc": profile.rfc,
         "aseguradoras": profile.aseguradoras,
         "allowed_insurers": [value for value in ("Metlife", "SURA", "AARCO_AXA", "Promotoria SURA") if profile_allows_insurer(profile, value)],
-        "module_permissions": profile.module_permissions,
-        "mesa_access": mesa_available(profile),
+        "module_permissions": {**profile.module_permissions,
+                               "mesa_lector": "operacion" if mesa_rules.allowed(profile) else "ninguno"},
+        "mesa_access": mesa_visible(profile),
         "central_admin": profile.is_central_admin,
     }
 

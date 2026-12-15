@@ -6,14 +6,18 @@ from pydantic import BaseModel, Field
 from database import HomeWidgetPreference, SessionLocal
 from services.auth import AccessProfile, MODULES
 from services.authorization import current_access_profile
+from services.mesa_access import mesa_visible
+from services import mesa_rules
 
 
 router = APIRouter(prefix="/home-widgets", tags=["home-widgets"])
-WIDGET_MODULES = tuple(module for module in MODULES if module != "inicio")
+WIDGET_MODULES = tuple(module for module in MODULES if module != "inicio") + ("mesa_control", "mesa_lector")
 
 
 def allowed_widgets(profile: AccessProfile) -> list[str]:
-    return [module for module in WIDGET_MODULES if profile.can_read(module)]
+    return [module for module in WIDGET_MODULES
+            if (mesa_rules.allowed(profile) if module == "mesa_lector" else
+                mesa_visible(profile) if module == "mesa_control" else profile.can_read(module))]
 
 
 def selected_widgets(profile: AccessProfile, preference: HomeWidgetPreference | None) -> list[str]:

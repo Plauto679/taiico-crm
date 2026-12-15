@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from contextlib import closing
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, StrictBool
+from services import mesa_rules
+from services.authorization import current_access_profile
 
 from services import auth
 
@@ -9,8 +13,23 @@ router = APIRouter(prefix="/accesos", tags=["accesos"])
 
 
 @router.get("/config")
-def get_access_config():
-    return auth.access_modules_configuration()
+def get_access_config(profile=Depends(current_access_profile)):
+    config = auth.access_modules_configuration()
+    if mesa_rules.manages_access(profile):
+        with closing(mesa_rules.connect()) as db:
+            config['reader'] = mesa_rules.permission_panel(profile, db)
+    return config
+
+
+class ReaderPermission(BaseModel):
+    username: str = Field(min_length=3, max_length=320)
+    enabled: StrictBool
+    revision: int = Field(ge=0)
+
+
+@router.put("/lector")
+def update_reader_permission(payload: ReaderPermission, profile=Depends(current_access_profile)):
+    return mesa_rules.set_permission(profile, payload.username, payload.enabled, payload.revision)
 
 
 @router.get("/agents")

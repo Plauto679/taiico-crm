@@ -38,7 +38,18 @@ export interface AccessUserInput {
     module_permissions: Record<string, AccessPermission>;
 }
 
+export type ReaderPermissions = { revision: number; users: Record<string, boolean> };
+
+export function updateReaderPermission(username: string, enabled: boolean, revision: number) {
+    return fetchFromApi<ReaderPermissions>('/accesos/lector', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, enabled, revision }),
+    });
+}
+
 export function getAccessConfig(): Promise<{
+    reader?: ReaderPermissions;
     modules: AccessModuleConfig[];
     promotorias: string[];
     roles: AccessRole[];

@@ -976,6 +976,12 @@ def _admin_responsible_options() -> list[dict[str, str]]:
     ]
 
 
+CLAIM_OWNERS = {
+    'metlife': 'dayana.noriega@taiico.com',
+    'sura': 'gilberto.gonzalez@taiico.com',
+}
+
+
 def _assigned_responsible(requested: str) -> str:
     selected = clean_cell(requested).casefold()
     admin_emails = {

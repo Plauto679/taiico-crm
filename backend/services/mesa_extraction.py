@@ -27,6 +27,8 @@ def enrich(result, content):
         for field, label in labels.items():
             for match in re.finditer(r'(?im)^\s*' + label + r'\s*\n([^\n]{1,160})', page['text']):
                 value = match.group(1).strip()
+                if field == 'birth_date' and any(c['field']==field and c['page']==page['page'] for c in candidates):
+                    continue
                 if not value or any(c['field'] == field and c['value'] == value and c['page'] == page['page'] for c in candidates):
                     continue
                 candidates.append({'field': field, 'value': value, 'page': page['page'],

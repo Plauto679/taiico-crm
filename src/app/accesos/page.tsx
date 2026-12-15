@@ -14,6 +14,7 @@ export default async function AccesosPage() {
         <div className="flex h-full min-h-0 flex-col p-8">
             <AccesosView
                 initialUsers={usersResponse.users}
+                initialReader={config.reader}
                 modules={config.modules}
                 promotorias={config.promotorias}
                 agents={agentsResponse.agents}

@@ -148,7 +148,7 @@ def _read_in_batches(content, reader):
             for p in read(list(range(start, min(start + 5, len(reader.pages)))))]
 
 
-def extract_candidates(content):
+def extract_candidates(content, kind=None, *, visual=False):
     if len(content) > 25 * 1024 * 1024:
         raise HTTPException(413, 'La lectura admite archivos de hasta 25 MB.')
     try:
@@ -222,12 +222,25 @@ def extract_candidates(content):
                         continue
                     seen.add(key)
                     candidates.append({'field': field, 'value': value, 'page': page['page'], 'method': page['method'], 'excerpt': match.group().strip()})
-        return mesa_extraction.enrich({'candidates': candidates, 'partial': any(p.get('error') for p in pages),
+        from services import mesa_gmm_reader
+        if kind in mesa_gmm_reader.KINDS:
+            extra = mesa_gmm_reader.extract(kind, pages, content)
+            candidates = extra + [c for c in candidates if not any(
+                (c['page'],c['field']) == (v['page'],v['field']) for v in extra)]
+        reading = mesa_extraction.enrich({'candidates': candidates, 'partial': any(p.get('error') for p in pages),
                 'page_errors': [{'page': p['page'], 'error': p['error']} for p in pages if p.get('error')],
                 'used_ocr': bool(needs_ocr),
                 'pages': [{'page': p['page'], 'text': p['text'], 'method': p['method'],
                            'partial': bool(p.get('error'))} for p in pages],
                 'notice': 'Lectura local de escaneo. Revisa letras, números y a quién corresponde cada dato antes de confirmar.' if needs_ocr else 'Coincidencias del documento, no atribuidas automáticamente al contratante. Revisa la evidencia antes de confirmar.'}, content)
+        if visual:
+            reading['geometry'] = [p.get('lines', []) for p in pages]
+        if kind in mesa_gmm_reader.KINDS:
+            reading['gmm_version'] = mesa_gmm_reader.VERSION
+            if kind == mesa_gmm_reader.ID:
+                reading['identity_signals'] = mesa_gmm_reader.indicators(pages, candidates)
+                reading['candidates'] = [c for c in candidates if c['field'] != 'phone']
+        return reading
     except HTTPException:
         raise
     except Exception:

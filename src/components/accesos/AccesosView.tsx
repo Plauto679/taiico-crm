@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import {
+    ReaderPermissions,
+    updateReaderPermission,
     AccessModuleConfig,
     AccessAgentOption,
     AccessPermission,
@@ -53,15 +55,19 @@ function toInput(user: AccessUser): AccessUserInput {
 
 export function AccesosView({
     initialUsers,
+    initialReader,
     modules,
     promotorias,
     agents,
 }: {
     initialUsers: AccessUser[];
+    initialReader?: ReaderPermissions;
     modules: AccessModuleConfig[];
     promotorias: string[];
     agents: AccessAgentOption[];
 }) {
+    const [reader, setReader] = useState(initialReader);
+    const [readerEnabled, setReaderEnabled] = useState(false);
     const [users, setUsers] = useState(initialUsers);
     const [editing, setEditing] = useState<AccessUserInput | null>(null);
     const [isCreate, setIsCreate] = useState(false);
@@ -72,6 +78,8 @@ export function AccesosView({
         () => modules.filter((module) => module.key !== 'inicio'),
         [modules],
     );
+    const canAssignReader = !!editing && !isCreate && editing.role === 'admin'
+        && reader?.users[editing.username.toLowerCase()] !== undefined;
     const selectedAgent = useMemo(
         () => editing?.role === 'agente'
             ? agents.find((agent) => agent.rfc === editing.rfc)
@@ -93,6 +101,7 @@ export function AccesosView({
     function openEdit(user: AccessUser) {
         setError('');
         setIsCreate(false);
+        setReaderEnabled(reader?.users[user.username.toLowerCase()] === true);
         setEditing(toInput(user));
     }
 
@@ -141,9 +150,24 @@ export function AccesosView({
                 ...editing,
                 password: editing.password?.trim() ? editing.password : undefined,
             };
-            const response = isCreate
+            const previous = users.find(user => user.username === editing.username);
+            const changeReader = reader && canAssignReader && readerEnabled !== reader.users[editing.username.toLowerCase()];
+            if (changeReader && readerEnabled && editing.module_permissions.pendientes !== 'operacion') {
+                throw new Error('El lector requiere Operación en Pendientes.');
+            }
+            const onlyReader = changeReader && previous && JSON.stringify(editing) === JSON.stringify(toInput(previous));
+            const response = onlyReader ? { user: previous } : isCreate
                 ? await createAccessUser(payload)
                 : await updateAccessUser(payload);
+            if (changeReader && reader) {
+                try {
+                    setReader(await updateReaderPermission(editing.username, readerEnabled, reader.revision));
+                    window.location.reload();
+                } catch (e) {
+                    if (!onlyReader) throw new Error('Se guardaron los cambios en Drive. El permiso del lector quedó pendiente. Recarga Accesos y verifica el permiso.');
+                    throw e;
+                }
+            }
             setUsers((current) => {
                 const withoutUser = current.filter(
                     (user) => user.username !== response.user.username,
@@ -206,6 +230,10 @@ export function AccesosView({
                             const enabledModules = activeModules.filter(
                                 (module) => user.module_permissions[module.key] !== 'ninguno',
                             );
+                            if (user.role === 'admin' && user.module_permissions.pendientes === 'operacion'
+                                && reader?.users[user.username.toLowerCase()]) {
+                                enabledModules.push({key: 'mesa_lector', label: 'Lector y Reglas de Mesa de Control', column: ''});
+                            }
                             return (
                                 <tr key={user.username} className="hover:bg-slate-50">
                                     <td className="px-4 py-3 font-medium text-slate-900">{user.username}</td>
@@ -248,7 +276,7 @@ export function AccesosView({
                                 {isCreate ? 'Crear usuario' : 'Editar usuario'}
                             </h2>
                             <p className="text-sm text-slate-500">
-                                Los cambios se guardan en el archivo maestro de accesos en Drive.
+                                Los permisos generales se guardan en Drive. El permiso del lector se guarda en Mesa de Control.
                             </p>
                         </div>
                         <div className="grid gap-4 overflow-y-auto px-6 py-5 md:grid-cols-2">
@@ -351,7 +379,24 @@ export function AccesosView({
                             <div className="md:col-span-2">
                                 <p className="mb-2 text-sm font-semibold text-slate-700">Permisos por módulo</p>
                                 <div className="grid gap-3 md:grid-cols-3">
-                                    {activeModules.map((module) => (
+                                    {canAssignReader && (
+                                        <label className="text-sm font-semibold text-slate-700">
+                                            Lector y Reglas de Mesa de Control
+                                            <select
+                                                aria-label="Lector y Reglas de Mesa de Control"
+                                                value={readerEnabled ? 'operacion' : 'ninguno'}
+                                                disabled={saving}
+                                                onChange={event => setReaderEnabled(event.target.value === 'operacion')}
+                                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal"
+                                            >
+                                                <option value="ninguno">Ninguno</option>
+                                                <option value="operacion">Operación</option>
+                                            </select>
+                                            {editing.module_permissions.pendientes !== 'operacion' &&
+                                                <span className="text-xs font-normal text-amber-800">Requiere Operación en Pendientes.</span>}
+                                        </label>
+                                    )}
+                                    {activeModules.filter(module => !['contacto', 'portales', 'activos'].includes(module.key) || editing.role === 'admin').map((module) => (
                                         <label key={module.key} className="text-sm font-semibold text-slate-700">
                                             {module.label}
                                             <select
@@ -373,6 +418,7 @@ export function AccesosView({
                                 </div>
                             </div>
                         </div>
+                        {error && <p role="alert" className="px-6 py-2 text-sm text-red-800">{error}</p>}
                         <div className="flex justify-end gap-3 border-t px-6 py-4">
                             <button
                                 type="button"

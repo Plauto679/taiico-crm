@@ -22,9 +22,11 @@ def profile(role='agente', rfc='AGENTE1', scope=('TAIICO',), permission='operaci
 
 
 @pytest.fixture
-def app(monkeypatch):
+def app(monkeypatch, tmp_path):
+    monkeypatch.setenv('MESA_RULES_DB', str(tmp_path/'test-rules.sqlite'))
     engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
     MesaCase.__table__.create(engine)
+    mesa.mesa_dispatch.ReviewJob.__table__.create(engine)
     factory = sessionmaker(bind=engine)
     monkeypatch.setattr(mesa, 'SessionLocal', factory)
     monkeypatch.setattr(mesa, 'mesa_available', lambda p: True)
@@ -226,17 +228,17 @@ def test_plauto_proposal_requires_explicit_save_and_preserves_revision(app, monk
     assert client.patch(f"/mesa-control/cases/{item['id']}", json=proposal).status_code == 409
 
 
-def test_private_pilot_denies_all_routes_to_other_admins(app, monkeypatch):
+def test_team_can_see_reviews_but_not_create_pilot_intake(app, monkeypatch):
     api, client, _ = app
     from services.mesa_access import mesa_available
     monkeypatch.setattr(mesa, 'mesa_available', mesa_available)
     monkeypatch.setenv('MESA_OWNER_USERNAME', 'owner@example.test')
     api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='other@example.test')
-    assert client.get('/mesa-control/config').status_code == 403
-    assert client.get('/mesa-control/cases').status_code == 403
+    assert client.get('/mesa-control/config').json()['can_view_review']
+    assert client.get('/mesa-control/cases').json()['cases']==[]
     assert create(client)[0].status_code == 403
-    assert client.get('/mesa-control/cases/nonexistent').status_code == 403
-    assert client.post('/mesa-control/cases/nonexistent/generate-form', json={'revision': 1}).status_code == 403
+    assert client.get('/mesa-control/cases/nonexistent').status_code == 404
+    assert client.post('/mesa-control/cases/nonexistent/generate-form', json={'revision': 1}).status_code == 404
     api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='OWNER@example.test')
     assert client.get('/mesa-control/config').status_code == 200
     monkeypatch.delenv('MESA_OWNER_USERNAME')
@@ -288,15 +290,15 @@ def test_extracted_value_must_match_document_and_is_audited(app, monkeypatch):
     assert client.post(path + '/confirm-extraction', json=payload).status_code == 409
 
 
-def test_scanned_document_access_stays_owner_only(app, monkeypatch):
+def test_unsubmitted_document_remains_private_to_pilot(app, monkeypatch):
     api, client, _ = app
     item = create(client)[0].json()
     from services.mesa_access import mesa_available
     monkeypatch.setattr(mesa, 'mesa_available', mesa_available)
     monkeypatch.setenv('MESA_OWNER_USERNAME', 'AGENTE1')
     api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='other')
-    assert client.post(f"/mesa-control/cases/{item['id']}/documents/fake/extract").status_code == 403
-    assert client.post(f"/mesa-control/cases/{item['id']}/guide", json={'message': 'Lee el documento', 'document_id': 'fake'}).status_code == 403
+    assert client.post(f"/mesa-control/cases/{item['id']}/documents/fake/extract").status_code == 404
+    assert client.post(f"/mesa-control/cases/{item['id']}/guide", json={'message': 'Lee el documento', 'document_id': 'fake'}).status_code == 404
 
 
 def test_guidance_progress_and_explicit_no_maternal_surname(app):
@@ -438,10 +440,10 @@ def test_invited_operator_access_requires_explicit_account_and_existing_permissi
     assert config.json()['can_operate'] and config.json()['can_review']
     assert create(client)[0].status_code == 200
     api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='other@example.test')
-    assert client.get('/mesa-control/cases').status_code == 403
+    assert client.get('/mesa-control/cases').json()['cases']==[]
     assert create(client)[0].status_code == 403
     api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='pamela@example.test', permission='lectura')
-    assert client.get('/mesa-control/config').status_code == 403
+    assert not client.get('/mesa-control/config').json()['can_review']
     api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='owner@example.test')
     assert client.get('/mesa-control/config').status_code == 200
     monkeypatch.delenv('MESA_OWNER_USERNAME')
@@ -613,3 +615,342 @@ def test_page_image_requires_operator_scope_and_matching_extraction_hash(app, mo
     assert response.content.startswith(b'\x89PNG')
     assert response.headers['cache-control']=='no-store, private'
     assert client.get(url.replace('/pages/1/','/pages/2/')).status_code==422
+
+
+def test_agent_handoff_preserves_reviewer_across_evidence_decisions(app, monkeypatch):
+    import hashlib
+    from reportlab.pdfgen.canvas import Canvas
+    api, client, factory = app
+    item = create(client)[0].json()
+    complete(factory, item)
+    pdf = io.BytesIO()
+    canvas = Canvas(pdf)
+    canvas.drawString(30, 700, 'RFC ABC110216R54')
+    canvas.save()
+    content = pdf.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    item = call(client, item, 'submit').json()
+    doc = item['documents'][0]
+    monkeypatch.setattr(mesa, 'read_case_document', lambda case, key: ({**doc, 'sha256': digest}, content))
+    url = f"/mesa-control/cases/{item['id']}/documents/{doc['id']}"
+    api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='reviewer')
+    reading = client.post(url + '/extract').json()
+    body = dict(document_sha256=digest, candidate_id=reading['candidates'][0]['id'],
+                decision='confirmed', role='contractor', person='Prueba')
+    def review():
+        return client.post(url + '/review-extraction', json={**body, 'revision': item['revision']})
+    assert review().status_code == 409
+    item = call(client, item, 'claim').json()
+    api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='other')
+    updated = review().json()
+    assert updated['documents'][0]['extraction_reviews'][0]['actor'] == 'other'
+    assert call(client,updated,'correct',reason='ilegible',target='Firma',comment='Enviar copia clara').status_code==409
+    api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='reviewer')
+    assert review().status_code == 409
+    item = updated
+    item = review().json()
+    assert item['status'] == 'reviewing'
+    assert item['documents'][0]['extraction_reviews'][-1]['actor'] == 'reviewer'
+    item = call(client, item, 'correct', reason='ilegible', target='Firma', comment='Enviar copia clara').json()
+    assert item['status'] == 'correction'
+
+
+def test_only_reuse_complete_snapshot_matching_document_and_extractor(monkeypatch):
+    saved = dict(schema_version=mesa.mesa_extraction.VERSION, document_sha256='a', partial=False)
+    doc = dict(sha256='a', extraction_snapshot=saved)
+    monkeypatch.setattr(mesa.mesa_documents, 'extract_candidates', lambda content: 'recomputed')
+    assert mesa.verified_reading(doc, b'') is saved
+    for change in (dict(partial=True), dict(document_sha256='b'), dict(schema_version='old')):
+        assert mesa.verified_reading({**doc, 'extraction_snapshot': {**saved, **change}}, b'') == 'recomputed'
+
+
+def confirm_extracted(client, item):
+    root = '/mesa-control/cases/'+item['id']+'/documents/'
+    for doc in item['documents']:
+        url=root+doc['id']
+        reading=client.post(url+'/extract').json()
+        for candidate in reading['candidates']:
+            res=client.post(url+'/review-extraction',json=dict(revision=item['revision'],
+                candidate_id=candidate['id'],document_sha256=doc['sha256'],role='unassigned',
+                person='',decision='confirmed'))
+            assert res.status_code==200, res.text
+            item=res.json()
+    return item
+
+
+def test_document_intake_no_rfc_through_review_and_verified_transfer(app, monkeypatch, tmp_path):
+    import hashlib
+    from reportlab.pdfgen.canvas import Canvas
+    api, client, factory = app
+    monkeypatch.setenv('MESA_INTAKE_DIR', str(tmp_path))
+    monkeypatch.setattr(mesa.pendientes, 'build_pending_drive_service', lambda: pytest.fail('Premature Drive call'))
+    body = dict(request_id=str(uuid4()), agent_rfc='AGENTE1', promotoria='TAIICO', options=dict(workflow='emision_gmm'))
+    item = client.post('/mesa-control/intake', json=body).json()
+    assert item['intake'] and not item['data']['client_name'] and not item['data']['rfc']
+    assert client.post('/mesa-control/intake', json=body).json()['id'] == item['id']
+    assert call(client, item, 'submit').status_code == 422
+    root = '/mesa-control/cases/' + item['id']
+    for kind in item['requirements']:
+        stream = io.BytesIO()
+        canvas = Canvas(stream)
+        for i, line in enumerate(['Datos del contratante', 'Nombre(s)', 'ANA', 'Apellido Paterno', 'RUIZ',
+                                  'RFC AAAA901001AB1', 'MedicaLife Familiar', kind]):
+            canvas.drawString(30, 700-i*20, line)
+        canvas.save()
+        response = client.post(root+'/documents', data=dict(kind=kind, revision=item['revision']),
+                               files={'document': ('doc.pdf', stream.getvalue(), 'application/pdf')})
+        assert response.status_code == 200, response.text
+        item = response.json()
+    assert not item['missing_documents'] and item['missing']
+    doc_url = root+'/documents/'+item['documents'][0]['id']
+    assert client.get(doc_url).content.startswith(b'%PDF-')
+    item = call(client, item, 'submit', agent_notes='  Dos asegurados  ').json()
+    assert item['data']['notes']=='Dos asegurados'
+    assert mesa.mesa_dispatch.process('prepare',factory)
+    with factory() as db:
+        queued=db.get(MesaCase,item['id'])
+        assert queued.history[-1]['prepared'] and queued.status=='submitted'
+        assert queued.history[-1]['suggestions']['client_name']['value']=='ANA RUIZ'
+        assert all('extraction_snapshot' in d for d in queued.documents)
+    api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='reviewer')
+    item = call(client, item, 'claim').json()
+    assert {k:v['value'] for k,v in item['suggestions'].items()} == dict(
+        client_name='ANA RUIZ', rfc='AAAA901001AB1', product='MédicaLife Familiar')
+    assert call(client, item, 'validate', comment='Revisado').status_code == 422
+    changes = dict(revision=item['revision'], data={**item['data'], **{k:v['value'] for k,v in item['suggestions'].items()}})
+    api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='other')
+    assert client.patch(root, json=changes).status_code == 409
+    api.dependency_overrides[current_access_profile] = lambda: profile(role='admin', username='reviewer')
+    item = client.patch(root, json=changes).json()
+    assert item['intake_confirmed'] and item['status']=='reviewing' and item['missing']
+    doc = item['documents'][2]
+    url = root+'/documents/'+doc['id']+'/identity-check'
+    check = dict(person='Prueba', certified=True, complete=False, address_matches=False,
+                 document_sha256=doc['sha256'], revision=item['revision'])
+    assert client.post(url,json={**check,'proof_id':doc['id']}).status_code==422
+    item = client.post(url,json=check).json()
+    assert len(item['missing'])==2
+    assert client.post(url,json=check).status_code==409
+    assert call(client,item,'validate',comment='No debe validar').status_code==422
+    item = client.post(url,json={**check,'complete':True,'revision':item['revision'],
+                                 'proof_id':item['documents'][3]['id']}).json()
+    assert not item['missing'] and item['data']['notes']=='Dos asegurados'
+    class IntakeDrive(Drive):
+        def list(self, **kwargs):
+            self.result = {'files':[]}
+            return self
+        def create(self, body, **kwargs):
+            super().create(body, **kwargs)
+            if 'media_body' in kwargs:
+                self.result['md5Checksum'] = hashlib.md5(kwargs['media_body'].stream().getvalue()).hexdigest()
+            return self
+    drive = IntakeDrive()
+    monkeypatch.setattr(mesa.pendientes,'build_pending_drive_service',lambda:drive)
+    monkeypatch.setattr(mesa.pendientes,'_client_folder_for_row',lambda *a,**kw:dict(id='parent'))
+    monkeypatch.setattr(mesa.mesa_pending,'register',lambda *args:dict(source='emision-servicios',url='/pendientes'))
+    assert call(client,item,'validate',comment='Cotejado',review_checks=['rules_reviewed']).status_code==422
+    item=confirm_extracted(client,item)
+    assert item['rule_report']['remaining']==0
+    result = call(client,item,'validate',comment='Cotejado',review_checks=['rules_reviewed']).json()
+    assert result['pending_registration']['status']=='registered'
+    assert len(drive.files_saved)==5 and not list(tmp_path.glob('*/*'))
+    with factory() as db:
+        assert all(doc['drive_id'] for doc in db.get(MesaCase, item['id']).documents)
+
+
+@pytest.mark.parametrize('options,expected', [
+    (dict(workflow='emision_gmm',recognition=True), mesa.ANTIGUEDAD_DOCS[0]),
+    (dict(workflow='reembolso_gmm',claim_stage='initial'), 'Facturas XML'),
+    (dict(workflow='cirugia_programada_gmm',claim_stage='initial'), 'Consentimiento informado firmado'),
+    (dict(workflow='pago_directo_gmm',claim_stage='initial',hospital_phase='discharge'), 'Nota de alta firmada'),
+])
+def test_intake_preview_matches_case(app,options,expected):
+    _,client,_=app
+    checklist=client.post('/mesa-control/intake/requirements',json=options).json()['requirements']
+    item=client.post('/mesa-control/intake',json=dict(request_id=str(uuid4()),agent_rfc='AGENTE1',
+                                                     promotoria='TAIICO',options=options)).json()
+    assert expected in checklist and item['requirements']==checklist
+
+
+def test_identity_proof_is_per_person_and_legacy_letter_matches():
+    from services import mesa_gmm_reader as g
+    docs=[dict(kind=k,id=str(i)) for i,k in enumerate(mesa.BASE_DOCS) if k!=g.PROOF]
+    docs[1]['kind']=g.OLD_LETTER
+    case=SimpleNamespace(documents=docs,history=[dict(intake=True)],data=dict(workflow='emision_gmm'))
+    assert mesa.documents_missing(case)==[]
+    docs[2]['identity_check']=dict(person='A',certified=True,complete=True,address_matches=True)
+    assert not mesa.identity_missing(case)
+    docs.append(dict(id='other',kind=g.ID,identity_check=dict(person='B',certified=True,complete=True,address_matches=False)))
+    assert len(mesa.identity_missing(case))==1
+    docs.append(dict(id='proof',kind=g.PROOF))
+    assert mesa.identity_missing(case)
+    docs[-2]['identity_check']['proof_id']='proof'
+    assert not mesa.identity_missing(case)
+    docs[-2]['identity_check']['certified']=False
+    assert mesa.identity_missing(case)
+
+
+def test_gmm_structured_readings():
+    from services import mesa_gmm_reader as g
+    def read(kind,text):
+        return {c['field']:c['value'] for c in g.extract(kind,[dict(page=1,method='text',text=text)],b'')}
+    values=read(g.ID,'NOMBRE\nLUNA\nSOL\nANA\nSEXO M\nDOMICILIO\nCALLE 1\nCENTRO 01234\nCLAVE\nFECHA DE NACIMIENTO\n01/01/1991\n2024-2034\nIDMEX0123456789<<123')
+    assert values['idmex']=='IDMEX0123456789' and values['postal_code']=='01234'
+    assert values['full_name']=='LUNA SOL ANA' and values['sex']=='M'
+    assert values['birth_date']=='01/01/1991' and values['validity']=='2024 – 2034'
+    assert 'idmex' not in read(g.ID,'IDMEX1234<<00000')
+    for kind in (g.LETTER,g.OLD_LETTER):
+        letter=read(kind,'Lugar y fecha: CDMX 1 de enero\nseguro_Más\npara una cobertura de\n1 año\nbajo el registro,\n00G1234567')
+        assert letter['letter_product']=='Más' and letter['letter_folio']=='00G1234567'
+    q=read(g.QUOTE,'Características del plan Más\nSolicitantes Sexo Edad PrimaAnual\nANA LUNA\nFemenino 31 300.00\nLUIS SOL\nMasculino 30 500.00\nPrima Neta Anual 800\nPrima Total 999')
+    assert q['quote_2_applicant']=='LUIS SOL' and q['quote_1_premium']=='300.00' and q['total_premium']=='999'
+
+
+def test_published_rules_pin_revision_on_claim_and_block_mismatch(app, tmp_path, monkeypatch):
+    from services import mesa_rules
+    from reportlab.pdfgen.canvas import Canvas
+    api,client,_=app
+    monkeypatch.setenv('MESA_RULES_DB',str(tmp_path/'catalog.sqlite'))
+    monkeypatch.setenv('MESA_OWNER_USERNAME','reviewer')
+    monkeypatch.setenv('MESA_INTAKE_DIR',str(tmp_path/'intake'))
+    api.dependency_overrides[current_access_profile]=lambda:profile(role='admin',username='reviewer')
+    cat=mesa_rules.example().model_dump()
+    assert client.post('/mesa-control/rules',json=dict(revision=0,catalog=cat,action='publish')).status_code==200
+    item=client.post('/mesa-control/intake',json=dict(request_id=str(uuid4()),agent_rfc='AGENTE1',
+                     promotoria='TAIICO',options=dict(workflow='emision_gmm'))).json()
+    base='/mesa-control/cases/'+item['id']
+    for kind in item['requirements']:
+        stream=io.BytesIO()
+        pdf=Canvas(stream)
+        pdf.drawString(40,700,kind)
+        pdf.drawString(40,650,'Gastos medicos mayores')
+        pdf.drawString(40,600,'Suma asegurada: '+('1000' if kind=='Cotización' else '2000'))
+        pdf.save()
+        item=client.post(base+'/documents',data=dict(kind=kind,revision=item['revision']),
+            files={'document':('prueba.pdf',stream.getvalue(),'application/pdf')}).json()
+    item=call(client,item,'submit').json()
+    item=call(client,item,'claim').json()
+    report=item['rule_report']
+    assert report['revision']==1 and report['results'][1]['status']=='pending'
+    assert 'rule_catalog' not in item['history'][-1]
+    cat['rules']=[]
+    assert client.post('/mesa-control/rules',json=dict(revision=1,catalog=cat,action='publish')).status_code==200
+    item=client.get(base).json()
+    assert item['rule_report']==report
+    item=client.patch(base,json=dict(revision=item['revision'],data={**item['data'],'client_name':'Prueba',
+                      'product':'GMM','rfc':'AAAA901001AB1'})).json()
+    card=item['documents'][2]
+    item=client.post(base+'/documents/'+card['id']+'/identity-check',json=dict(revision=item['revision'],
+                     document_sha256=card['sha256'],person='Prueba',complete=True,certified=True,address_matches=True)).json()
+    assert not item['missing']
+    assert 'todos los datos' in call(client,item,'validate',comment='Confirmado',review_checks=['rules_reviewed']).json()['detail']
+    item=confirm_extracted(client,item)
+    assert item['rule_report']['results'][1]['status']=='error'
+    assert 'errores de reglas' in call(client,item,'validate',comment='Confirmado',review_checks=['rules_reviewed']).json()['detail']
+    url=base+'/documents/'+item['documents'][0]['id']
+    reading=client.post(url+'/extract').json()
+    candidate=next(c for c in reading['candidates'] if c.get('rule_field') and c['field']=='suma_asegurada')
+    item=client.post(url+'/review-extraction',json=dict(revision=item['revision'],candidate_id=candidate['id'],
+         document_sha256=reading['document_sha256'],decision='corrected',person='Prueba',role='insured',
+         corrected_value='1000',reason='Comparado con el original')).json()
+    assert item['rule_report']['results'][1]['status']=='pass'
+
+
+def test_team_can_consult_assigned_case_without_taking_over(app,monkeypatch):
+    api,client,factory=app
+    item=create(client)[0].json()
+    complete(factory,item)
+    sent=call(client,item,'submit').json()
+    api.dependency_overrides[current_access_profile]=lambda:profile(role='admin',username='first')
+    claimed=call(client,sent,'claim').json()
+    monkeypatch.setenv('MESA_OWNER_USERNAME','first')
+    monkeypatch.setattr(mesa,'mesa_available',lambda p:False)
+    for permission in ('operacion','lectura'):
+        api.dependency_overrides[current_access_profile]=lambda:profile(role='admin',username='other',permission=permission)
+        assert client.get('/mesa-control/config').json()['can_view_review']
+        assert client.get('/mesa-control/cases').json()['cases'][0]['id']==claimed['id']
+        assert call(client,claimed,'validate',comment='test').status_code in (403,409)
+    api.dependency_overrides[current_access_profile]=lambda:profile(role='admin',scope=('EKILIBRA',))
+    assert client.get('/mesa-control/cases').json()['cases']==[]
+
+
+def test_automatic_queue_and_safe_mail(app,monkeypatch):
+    api,client,factory=app
+    dispatch=mesa.mesa_dispatch
+    mails=[]
+    monkeypatch.setattr(dispatch,'smtp_settings_for',lambda user:{'test':True})
+    monkeypatch.setattr(dispatch,'send_email_smtp',lambda **kw:mails.append(kw))
+    item=create(client)[0].json()
+    complete(factory,item)
+    sent=call(client,item,'submit').json()
+    assert call(client,item,'submit').status_code==409
+    assert dispatch.process('notice',factory)
+    assert not dispatch.process('notice',factory)
+    assert mails[0]['recipients']==['yolanda.leonides@taiico.com'] and mails[0]['cc_recipients']==[]
+    assert sent['id'] in mails[0]['body'] and item['data']['client_name'] not in mails[0]['body']
+    assert dispatch.process('prepare',factory)
+    with factory() as db:
+        case=db.get(MesaCase,item['id'])
+        assert case.history[-1]['prepared'] and case.revision==sent['revision']
+        for workflow in ('reembolso_gmm','cirugia_programada_gmm','pago_directo_gmm'):
+            case.data={'workflow':workflow}
+            dispatch.notify(case)
+            assert mails[-1]['recipients']==['dayana.noriega@taiico.com']
+
+
+def test_collaborative_intake_expiry_notes_and_conflicts(app,monkeypatch,tmp_path):
+    from reportlab.pdfgen.canvas import Canvas
+    api,client,factory=app
+    monkeypatch.setenv('MESA_INTAKE_DIR',str(tmp_path))
+    item=client.post('/mesa-control/intake',json=dict(request_id=str(uuid4()),agent_rfc='AGENTE1',
+        promotoria='TAIICO',options=dict(workflow='emision_gmm'))).json()
+    root='/mesa-control/cases/'+item['id']
+    for kind in item['requirements']:
+        stream=io.BytesIO()
+        pdf=Canvas(stream)
+        pdf.drawString(40,700,kind)
+        if kind=='Comprobante de domicilio':
+            pdf.drawString(40,650,'Fecha de emisión: 01/01/2010')
+        if kind=='Solicitud Única Digital':
+            pdf.drawString(40,650,'demo@example.com')
+            pdf.drawString(40,600,'RFC ABC110216R54')
+        pdf.save()
+        item=client.post(root+'/documents',data=dict(kind=kind,revision=item['revision']),
+            files={'document':('test.pdf',stream.getvalue(),'application/pdf')}).json()
+    item=call(client,item,'submit',agent_notes='Notas del agente').json()
+    def as_admin(name,permission='operacion'):
+        api.dependency_overrides[current_access_profile]=lambda:profile(role='admin',username=name,permission=permission)
+    as_admin('reviewer')
+    item=call(client,item,'claim').json()
+    assert 'vencido' in item['review_notes']
+    assert item['rule_report']['results'][0]['status']=='warning'
+    doc=item['documents'][0]
+    url=root+'/documents/'+doc['id']
+    ids=[c['id'] for c in client.post(url+'/extract').json()['candidates']]
+    def decide(index,revision,**kw):
+        data=dict(candidate_id=ids[index],revision=revision,document_sha256=doc['sha256'],decision='confirmed',role='unassigned',person='')
+        return client.post(url+'/review-extraction',json={**data,**kw})
+    rev=item['revision']
+    assert decide(0,rev).status_code==200
+    as_admin('second')
+    assert decide(0,rev).status_code==409
+    result=decide(1,rev,decision='corrected',corrected_value='Nuevo valor',reason='Cotejado')
+    assert result.status_code==200
+    item=result.json()
+    assert [e['actor'] for e in item['documents'][0]['extraction_reviews']]==['reviewer','second']
+    assert item['status']=='reviewing'
+    notes=dict(revision=item['revision'],text='Texto privado por revisar')
+    as_admin('consult','lectura')
+    assert decide(1,item['revision']).status_code==403
+    assert client.put(root+'/review-notes',json=notes).status_code==403
+    as_admin('second')
+    updated=client.put(root+'/review-notes',json=notes).json()
+    assert updated['review_notes']==notes['text']
+    assert updated['data']['notes']=='Notas del agente'
+    assert client.put(root+'/review-notes',json=notes).status_code==409
+    api.dependency_overrides[current_access_profile]=lambda:profile()
+    agent=client.get(root)
+    assert 'review_notes' not in agent.json() and notes['text'] not in agent.text
+    assert client.put(root+'/review-notes',json=notes).status_code==403
+    as_admin('reviewer')
+    assert client.get(root).json()['review_notes']==notes['text']

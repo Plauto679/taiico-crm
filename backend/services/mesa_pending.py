@@ -94,7 +94,8 @@ def register(item, profile, *, service=None):
                           (('patient_given_names', 'patient_paternal_surname', 'patient_maternal_surname') if is_claim else
                            ('given_names', 'paternal_surname', 'maternal_surname'))).strip(),
                       'Póliza': item.data.get('policy_number', ''), 'Promotoria': promotoria, 'RFC Agente': agent,
-                      'Responsable': pendientes._assigned_responsible(reviewer),
+                      'Responsable': pendientes._assigned_responsible(
+                          pendientes.CLAIM_OWNERS['metlife'] if is_claim else reviewer),
                       'ID Mesa': item.id, 'Carpeta Mesa': item.folder_id, 'Revisión Mesa': str(item.revision),
                       **pendientes._automatic_creation_values(source)}
             if is_claim:

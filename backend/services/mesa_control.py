@@ -1,4 +1,4 @@
-"""Authenticated preparation workspace. No insurer submission or outbound messaging."""
+"""Authenticated preparation workspace. Internal review notices only."""
 from __future__ import annotations
 
 import hashlib
@@ -20,13 +20,15 @@ from database import MesaCase, SessionLocal
 from services.auth import AccessProfile
 from services.authorization import current_access_profile
 from services.agent_scope import profile_allows_insurer
-from services import pendientes, plauto, mesa_documents, mesa_ocr, mesa_claims, mesa_pending, mesa_claim_review
-from services.mesa_access import mesa_available
+from services import mesa_rules, mesa_gmm_reader as gmm, mesa_intake, pendientes, plauto, mesa_documents, mesa_extraction, mesa_ocr, mesa_claims, mesa_pending, mesa_claim_review
+from services import mesa_dispatch
+from services.mesa_access import mesa_available, mesa_visible
 
 router = APIRouter(prefix='/mesa-control', tags=['mesa-control'])
+router.include_router(mesa_rules.router)
 MAX_BYTES = 25 * 1024 * 1024
 REASONS = ['documento_faltante', 'ilegible', 'vigencia', 'datos_inconsistentes', 'captura', 'firma', 'otro']
-BASE_DOCS = ['Solicitud Única Digital', 'Carta Firma Solicitud Única Digital Sign Now',
+BASE_DOCS = ['Solicitud Única Digital', gmm.LETTER,
              'Identificación oficial', 'Comprobante de domicilio', 'Cotización']
 ANTIGUEDAD_DOCS = ['Carta Reconocimiento de antigüedad o carátula de la póliza anterior',
                    'Carta de no periodo al descubierto en reconocimiento de antigüedad']
@@ -85,6 +87,20 @@ class CaseData(mesa_claims.ClaimFields):
         return value
 
 
+class IntakeOptions(BaseModel):
+    workflow: Literal['emision_gmm', 'reembolso_gmm', 'cirugia_programada_gmm', 'pago_directo_gmm']
+    recognition: bool = False
+    claim_stage: Literal['', 'initial', 'complement'] = ''
+    hospital_phase: Literal['', 'admission', 'stay', 'discharge'] = ''
+
+
+class IntakeRequest(BaseModel):
+    request_id: UUID
+    agent_rfc: str
+    promotoria: str
+    options: IntakeOptions
+
+
 class CreateCase(BaseModel):
     request_id: UUID
     agent_rfc: str = Field(min_length=1, max_length=20)
@@ -98,6 +114,7 @@ class EditCase(BaseModel):
 
 
 class Transition(BaseModel):
+    agent_notes: str | None = Field(default=None, max_length=4000)
     revision: int = Field(ge=1)
     action: Literal['submit', 'claim', 'correct', 'validate']
     reason: str = Field(default='', max_length=80)
@@ -114,7 +131,7 @@ class GuideRequest(BaseModel):
 
 
 def access(profile, *, write=False):
-    if not mesa_available(profile):
+    if not (mesa_available(profile) or mesa_visible(profile)):
         raise HTTPException(403, 'Mesa de control está disponible únicamente para las cuentas autorizadas del piloto.')
     if profile.role not in {'admin', 'agente'} or not profile.can_read('pendientes'):
         raise HTTPException(403, 'Necesitas acceso a Pendientes.')
@@ -127,6 +144,8 @@ def access(profile, *, write=False):
 def scoped(db, profile):
     access(profile)
     query = db.query(MesaCase)
+    if profile.is_admin and not mesa_available(profile):
+        query = query.filter(MesaCase.status.in_(['submitted','reviewing','validated']))
     if not profile.is_central_admin:
         query = query.filter(MesaCase.promotoria.in_(profile.promotorias))
     if profile.is_agent:
@@ -141,15 +160,73 @@ def find_case(db, case_id, profile):
     return item
 
 
+def intake(item):
+    return bool(item.history and item.history[0].get('intake'))
+
+
+def require_owner(item, profile):
+    owner = next((e['actor'] for e in reversed(item.history) if e['action'] == 'claim'), None)
+    if not profile.is_admin or item.status != 'reviewing' or owner != profile.username:
+        raise HTTPException(409, 'Solo quien tomó la revisión puede confirmar estos datos.')
+
+
+def intake_confirmed(item):
+    last = next((e['action'] for e in reversed(item.history) if e['action'] in
+                 {'intake_confirmed', 'document_uploaded', 'claim', 'edited', 'extraction_confirmed'}), None)
+    return last == 'intake_confirmed'
+
+
+def documents_missing(item):
+    attached = {gmm.LETTER if d['kind']==gmm.OLD_LETTER else d['kind'] for d in item.documents}
+    if intake(item) and not mesa_claims.is_claim(item.data):
+        # The reviewer resolves address exceptions per ID before final validation.
+        attached.add(gmm.PROOF)
+    return [name for name in requirements(item) if name not in attached]
+
+
 def requirements(item):
     if mesa_claims.is_claim(item.data):
         return mesa_claims.requirements(item.data)
     return BASE_DOCS + (ANTIGUEDAD_DOCS if item.data.get('recognition') else [])
 
 
+def registration_requirements(item):
+    kinds = {d['kind'] for d in item.documents}
+    published = requirements(item)
+    if intake(item) and not mesa_claims.is_claim(item.data) and gmm.PROOF not in kinds:
+        published = [k for k in published if k != gmm.PROOF]
+    if gmm.OLD_LETTER in kinds and gmm.LETTER not in kinds:
+        published = [gmm.OLD_LETTER if k == gmm.LETTER else k for k in published]
+    return published
+
+
+def identity_missing(item):
+    result = []
+    identities = [d for d in item.documents if d['kind']==gmm.ID]
+    proofs = {d['id'] for d in item.documents if d['kind']==gmm.PROOF}
+    active = {d['id'] for d in identities if not d.get('identity_check', {}).get('replacement')}
+    if not active:
+        return ['Identificación vigente para revisar']
+    for i,doc in enumerate(identities,1):
+        check = doc.get('identity_check', {})
+        if check.get('replacement') in active:
+            continue
+        if not check.get('complete') or not check.get('certified') or check.get('replacement'):
+            result.append(f'Identificación {i} · revisar cotejo y documento íntegro')
+        if check and not check.get('address_matches') and check.get('proof_id') not in proofs:
+            result.append(f'Identificación {i} · comprobante de domicilio')
+    return result
+
+
 def missing(item):
-    attached = {d['kind'] for d in item.documents}
-    result = [name for name in requirements(item) if name not in attached]
+    result = documents_missing(item)
+    if intake(item):
+        if not item.data.get('client_name') or not item.data.get('rfc'):
+            result.append('Identidad por confirmar en mesa')
+        if not mesa_claims.is_claim(item.data):
+            result.extend(identity_missing(item))
+        if not intake_confirmed(item):
+            result.append('Confirmación administrativa de datos')
     if mesa_claims.is_claim(item.data):
         return mesa_claims.missing_data(item.data) + result
     if not item.data.get('rfc'):
@@ -159,12 +236,38 @@ def missing(item):
     return result
 
 
-def serialize(item):
-    return {'id': item.id, 'agent_rfc': item.agent_rfc, 'promotoria': item.promotoria,
+def review_notes(item, report):
+    # Keep the agent's inbound observations separate from the team's outbound draft.
+    latest = next((e for e in reversed(item.history) if 'review_draft' in e), None)
+    draft = latest['review_draft'] if latest else {}
+    if item.status not in ('reviewing','submitted'):
+        return draft
+    notes = {r['source']:r['note'] for r in (report or {}).get('results', []) if r.get('note')}
+    previous = draft.get('automatic', {})
+    text = draft.get('text', '')
+    for key, line in previous.items():
+        if notes.get(key) != line:
+            text = '\n'.join(t for t in text.splitlines() if t != line)
+    for key, line in notes.items():
+        if previous.get(key)!=line and line not in text.splitlines():
+            text = (text.rstrip()+'\n'+line).strip()
+    return dict(text=text, automatic=notes)
+
+
+def serialize(item, profile=None):
+    report = mesa_rules.report(item)
+    private = {}
+    if profile and profile.is_admin and item.status in ('submitted','reviewing','validated','correction'):
+        private['review_notes'] = review_notes(item,report).get('text','')
+    return {'id': item.id, 'intake': intake(item), 'intake_confirmed': intake_confirmed(item), 'missing_documents': documents_missing(item),
+            'suggestions': next((e.get('suggestions', {}) for e in reversed(item.history) if e['action']=='claim'), {}) if item.status=='reviewing' else (item.history[-1].get('suggestions',{}) if item.status=='submitted' else {}),
+            'agent_rfc': item.agent_rfc, 'promotoria': item.promotoria,
             'status': item.status, 'revision': item.revision, 'data': item.data,
-            'documents': [{k: v for k, v in d.items() if k not in {'drive_id', 'extraction_snapshot'}} for d in item.documents],
+            'documents': [{**{k: v for k, v in d.items() if k not in {'drive_id', 'extraction_snapshot'}},
+                           'kind': gmm.LETTER if d['kind']==gmm.OLD_LETTER else d['kind']} for d in item.documents],
             'claim_assessment': mesa_claim_review.assess(item.data, item.documents, item.history),
-            'history': item.history, 'requirements': requirements(item), 'missing': missing(item),
+            'rule_report': report, **private,
+            'history': [{k:v for k,v in e.items() if k not in ('rule_catalog','review_draft')} for e in item.history], 'requirements': requirements(item), 'missing': missing(item),
             'form_progress': mesa_documents.form_progress(item.data),
             'review_checks': mesa_claims.review_checks(item.data) if mesa_claims.is_claim(item.data) else {},
             'pending_registration': mesa_pending.registration(item),
@@ -203,7 +306,11 @@ def register_validated_case(case_id, revision, profile):
         if missing(item):
             raise HTTPException(422, 'Revisa los requisitos antes de registrar: ' + ', '.join(missing(item)))
         reserve(db, item, revision)
+        cleanup = []
         try:
+            if intake(item) and any(not d.get('drive_id') for d in item.documents):
+                service = pendientes.build_pending_drive_service()
+                cleanup = mesa_intake.transfer(item, service, ensure_folder(service, item))
             result = mesa_pending.register(item, profile)
         except Exception as exc:
             # Keep the completed human review, and expose a retryable handoff failure.
@@ -211,16 +318,22 @@ def register_validated_case(case_id, revision, profile):
             event(item, profile, 'pending_registration_failed', comment=message)
         else:
             event(item, profile, 'pending_registered', pending=result,
-                  requirements=requirements(item), document_ids=[d['id'] for d in item.documents],
+                  requirements=registration_requirements(item), document_ids=[d['id'] for d in item.documents],
                   comment='Registro operativo vinculado. No se envió el trámite a MetLife.')
         db.commit()
-        return serialize(item)
+        for path in cleanup:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                import logging
+                logging.getLogger(__name__).warning('No se pudo retirar una copia temporal de Mesa.')
+        return serialize(item,profile)
 
 
 @router.get('/config')
 def config(profile: AccessProfile = Depends(current_access_profile)):
     access(profile)
-    return {'can_operate': profile.can_operate('pendientes'),
+    return {'can_view_review':profile.is_admin, 'can_create':mesa_available(profile) and profile.can_operate('pendientes'), 'can_manage_rules': mesa_rules.allowed(profile), 'username': profile.username, 'can_operate': profile.can_operate('pendientes'),
             'can_review': profile.is_admin and profile.can_operate('pendientes'),
             'agents': pendientes._agent_options_for_profile(profile),
             'reasons': REASONS, 'chat_ready': plauto.enabled() and plauto.configured(),
@@ -233,12 +346,39 @@ def config(profile: AccessProfile = Depends(current_access_profile)):
 def list_cases(profile: AccessProfile = Depends(current_access_profile)):
     with SessionLocal() as db:
         rows = scoped(db, profile).order_by(MesaCase.updated_at.desc()).limit(201).all()
-        return {'cases': [serialize(row) for row in rows[:200]], 'partial': len(rows) > 200}
+        return {'cases': [serialize(row,profile) for row in rows[:200]], 'partial': len(rows) > 200}
+
+
+@router.post('/intake/requirements')
+def intake_requirements(options: IntakeOptions, profile: AccessProfile = Depends(current_access_profile)):
+    access(profile)
+    data = options.model_dump()
+    if mesa_claims.is_claim(data):
+        return {'requirements': mesa_claims.requirements(data)}
+    return {'requirements': BASE_DOCS + (ANTIGUEDAD_DOCS if options.recognition else [])}
+
+
+@router.post('/intake')
+def start_intake(request: IntakeRequest, profile: AccessProfile = Depends(current_access_profile)):
+    options = request.options
+    if options.workflow != 'emision_gmm' and not options.claim_stage:
+        raise HTTPException(422, 'Indica si es inicial o complemento.')
+    if options.workflow == 'pago_directo_gmm' and not options.hospital_phase:
+        raise HTTPException(422, 'Indica la etapa hospitalaria.')
+    data = CaseData(client_name='Por identificar', **options.model_dump()).model_dump()
+    data['client_name'] = ''
+    return new_case(request, profile, data, True)
 
 
 @router.post('/cases')
 def create_case(request: CreateCase, profile: AccessProfile = Depends(current_access_profile)):
+    return new_case(request, profile, request.data.model_dump(), False)
+
+
+def new_case(request, profile, data, by_documents):
     access(profile, write=True)
+    if not mesa_available(profile):
+        raise HTTPException(403, 'Tu acceso a Mesa permite consultar revisiones.')
     case_id = str(request.request_id)
     with SessionLocal() as db:
         existing = db.get(MesaCase, case_id)
@@ -246,13 +386,13 @@ def create_case(request: CreateCase, profile: AccessProfile = Depends(current_ac
             # Retry belongs to the creator; never return another user's request.
             if existing.created_by != profile.username:
                 raise HTTPException(409, 'Identificador de solicitud ya utilizado.')
-            return serialize(find_case(db, case_id, profile))
+            return serialize(find_case(db, case_id, profile),profile)
         promotoria = pendientes._assigned_promotoria(request.promotoria, profile)
         agent = pendientes._assigned_agent_rfc(request.agent_rfc, promotoria, profile)
         item = MesaCase(id=case_id, created_by=profile.username, agent_rfc=agent,
-                        promotoria=promotoria, data=request.data.model_dump(), status='draft',
+                        promotoria=promotoria, data=data, status='draft',
                         revision=1, documents=[], history=[], created_at=datetime.utcnow())
-        event(item, profile, 'created')
+        event(item, profile, 'created', intake=by_documents)
         db.add(item)
         try:
             db.commit()
@@ -261,14 +401,14 @@ def create_case(request: CreateCase, profile: AccessProfile = Depends(current_ac
             existing = find_case(db, case_id, profile)
             if existing.created_by != profile.username:
                 raise HTTPException(409, 'Identificador de solicitud ya utilizado.')
-            return serialize(existing)
-        return serialize(item)
+            return serialize(existing,profile)
+        return serialize(item,profile)
 
 
 @router.get('/cases/{case_id}')
 def get_case(case_id: str, profile: AccessProfile = Depends(current_access_profile)):
     with SessionLocal() as db:
-        return serialize(find_case(db, case_id, profile))
+        return serialize(find_case(db, case_id, profile),profile)
 
 
 @router.patch('/cases/{case_id}')
@@ -276,17 +416,84 @@ def edit_case(case_id: str, request: EditCase, profile: AccessProfile = Depends(
     access(profile, write=True)
     with SessionLocal() as db:
         item = find_case(db, case_id, profile)
+        if not intake(item) and profile.is_admin and not mesa_available(profile):
+            require_owner(item, profile)
         reserve(db, item, request.revision)
         before = item.data
         if request.data.workflow != before.get('workflow', 'emision_gmm'):
             raise HTTPException(409, 'El tipo de movimiento no se puede cambiar. Crea otro expediente.')
         if item.folder_id and request.data.rfc != before.get('rfc'):
             raise HTTPException(409, 'El expediente ya tiene carpeta por RFC. No se puede cambiar su identidad; crea otro movimiento para otro cliente.')
+        if intake(item):
+            require_owner(item, profile)
+            if not request.data.rfc or request.data.rfc in {'XAXX010101000', 'XEXX010101000'}:
+                raise HTTPException(422, 'Verifica el RFC propio antes de confirmar.')
+            if not mesa_claims.is_claim(before) and not request.data.product:
+                raise HTTPException(422, 'Verifica el producto antes de confirmar.')
         item.data = request.data.model_dump()
-        reopen(item)
-        event(item, profile, 'edited', before=before, after=item.data)
+        if intake(item):
+            item.data = {**item.data, 'notes': before.get('notes','')}
+        if not intake(item):
+            reopen(item)
+        event(item, profile, 'intake_confirmed' if intake(item) else 'edited', before=before, after=item.data)
         db.commit()
-        return serialize(item)
+        return serialize(item,profile)
+
+
+def prepare_review(item):
+    snapshots = {}
+    suggestions = {}
+    rule_meta = {}
+    if intake(item) and not mesa_claims.is_claim(item.data):
+
+        version,catalog = mesa_rules.active()
+        if catalog and any(v.enabled and v.product=='GMM' for v in catalog.variants):
+            submitted = next(e for e in reversed(item.history) if e['action']=='submit')
+            reference = datetime.fromisoformat(submitted['at'].replace('Z','+00:00')).astimezone(mesa_rules.ZONE).date()
+            rule_meta = dict(catalog_revision=version,rule_catalog=catalog.model_dump(),rule_date=reference.isoformat())
+        for kind in ('Solicitud Única Digital', 'Cotización'):
+            doc = next((d for d in reversed(item.documents) if d['kind'] == kind), None)
+            if not doc:
+                continue
+            _, content = read_case_document(item, doc['id'])
+            try:
+                reading = verified_reading(doc, content)
+            except HTTPException:
+                continue  # Scans that cannot be read still allow manual review.
+            snapshots[doc['id']] = reading
+            proposals = mesa_intake.proposals(doc, reading)
+            if 'product' in suggestions and 'product' in proposals and suggestions['product']['value'] != proposals['product']['value']:
+                proposals.pop('product')
+                suggestions.pop('product')
+            suggestions.update(proposals)
+        if rule_meta:
+            enabled = {v.doc for v in catalog.variants if v.product=='GMM' and v.enabled}
+            for doc in item.documents:
+                code = mesa_rules.CODES.get(doc['kind'])
+                if code not in enabled:
+                    continue
+                if code in ('sud','quote','letter') and doc!=next(d for d in reversed(item.documents) if mesa_rules.CODES.get(d['kind'])==code):
+                    continue
+                reading = snapshots.get(doc['id'])
+                if not reading:
+                    _,content = read_case_document(item,doc['id'])
+                    try:
+                        reading = verified_reading(doc,content)
+                    except HTTPException:
+                        rule_meta.setdefault('unread_documents',[]).append(doc['id'])
+                        continue
+                snapshots[doc['id']]=mesa_rules.apply(catalog,version,doc,reading)
+    if intake(item):
+        for doc in item.documents:
+            if doc['id'] in snapshots or doc['kind']=='Facturas XML':
+                continue
+            try:
+                _, content = read_case_document(item,doc['id'])
+                snapshots[doc['id']] = verified_reading(doc,content)
+            except HTTPException:
+                continue
+        item.documents = [{**d, 'extraction_snapshot': snapshots[d['id']]} if d['id'] in snapshots else d for d in item.documents]
+    return suggestions, rule_meta
 
 
 @router.post('/cases/{case_id}/transition')
@@ -300,8 +507,10 @@ def transition(case_id: str, request: Transition, profile: AccessProfile = Depen
                    'correct': {'reviewing'}, 'validate': {'reviewing'}}
         if item.status not in allowed[request.action]:
             raise HTTPException(409, 'Esta acción no corresponde al estado actual.')
-        if request.action in {'submit', 'validate'} and missing(item):
-            raise HTTPException(422, 'Completa los requisitos: ' + ', '.join(missing(item)))
+        if request.action in {'submit', 'validate'}:
+            pending = documents_missing(item) if request.action == 'submit' and intake(item) else missing(item)
+            if pending:
+                raise HTTPException(422, 'Completa los requisitos: ' + ', '.join(pending))
         if request.action in {'correct', 'validate'}:
             claims = [e for e in item.history if e['action'] == 'claim']
             if not claims or claims[-1]['actor'] != profile.username:
@@ -312,14 +521,37 @@ def transition(case_id: str, request: Transition, profile: AccessProfile = Depen
             raise HTTPException(422, 'Registra el resultado de tu revisión.')
         if request.action == 'validate' and mesa_claims.is_claim(item.data) and set(request.review_checks) != set(mesa_claims.review_checks(item.data)):
             raise HTTPException(422, 'Confirma las comprobaciones de revisión del trámite antes de validarlo.')
+        if request.action == 'validate':
+            report = mesa_rules.report(item)
+            if report and any(row['status']=='error' for row in report['results']):
+                raise HTTPException(422,'Resuelve los errores de reglas antes de validar.')
+            if report and report.get('remaining'):
+                raise HTTPException(422,'Revisa todos los datos extraídos antes de validar.')
+            if report and report['manual'] and 'rules_reviewed' not in request.review_checks:
+                raise HTTPException(422,'Confirma la revisión manual de las lecturas pendientes.')
+        suggestions, rule_meta = {}, {}
+        if request.action=='claim':
+            submitted = next(e for e in reversed(item.history) if e['action']=='submit')
+            if submitted.get('prepared'):
+                suggestions = submitted['suggestions']
+                rule_meta = {k:submitted[k] for k in ('catalog_revision','rule_catalog','rule_date','unread_documents') if k in submitted}
+            else:
+                suggestions, rule_meta = prepare_review(item)
         reserve(db, item, request.revision)
+        if request.action == 'submit' and intake(item) and request.agent_notes is not None:
+            item.data = {**item.data, 'notes': request.agent_notes.strip()}
+        if request.action in ('validate','correct'):
+            rule_meta['review_draft'] = review_notes(item,mesa_rules.report(item))
         item.status = {'submit': 'submitted', 'claim': 'reviewing', 'correct': 'correction', 'validate': 'validated'}[request.action]
-        event(item, profile, request.action, reason=request.reason, target=request.target,
+        event(item, profile, request.action, suggestions=suggestions, **rule_meta,
+              agent_notes=item.data.get('notes','') if request.action=='submit' else None, reason=request.reason, target=request.target,
               comment=request.comment.strip(), reviewed_revision=request.revision,
               review_checks=request.review_checks if request.action == 'validate' else [],
               document_ids=[d['id'] for d in item.documents])
+        if request.action=='submit':
+            mesa_dispatch.enqueue(db,item)
         db.commit()
-        result = serialize(item)
+        result = serialize(item,profile)
     if request.action == 'validate':
         return register_validated_case(case_id, result['revision'], profile)
     return result
@@ -358,6 +590,12 @@ async def upload_document(case_id: str, revision: int = Form(...), kind: str = F
     access(profile, write=True)
     with SessionLocal() as db:
         item = find_case(db, case_id, profile)
+        if not intake(item) and profile.is_admin and not mesa_available(profile):
+            require_owner(item, profile)
+        if intake(item) and item.status not in {'draft', 'correction'}:
+            raise HTTPException(409, 'Para agregar documentos, solicita primero una corrección.')
+        if kind == gmm.OLD_LETTER:
+            kind = gmm.LETTER
         if kind not in requirements(item) + ['Documentos adicionales']:
             raise HTTPException(422, 'Selecciona un tipo de documento del expediente.')
         content = await document.read(MAX_BYTES + 1)
@@ -386,26 +624,36 @@ async def upload_document(case_id: str, revision: int = Form(...), kind: str = F
         digest = hashlib.sha256(content).hexdigest()
         if any(d['sha256'] == digest and d['kind'] == kind for d in item.documents):
             db.rollback()
-            return serialize(item)
+            return serialize(item,profile)
         doc_id = str(uuid4())
         filename = (document.filename or 'documento').replace('\\', '/').split('/')[-1][:180]
-        try:
-            service = pendientes.build_pending_drive_service()
-            folder_id = ensure_folder(service, item)
-            saved = service.files().create(body={'name': doc_id + '-' + filename, 'parents': [folder_id]},
-                media_body=MediaIoBaseUpload(io.BytesIO(content), mimetype=mime, resumable=False),
-                fields='id', supportsAllDrives=True).execute()
-        except HTTPException:
-            raise
-        except Exception:
-            raise HTTPException(502, 'No se pudo guardar el documento en Drive. Inténtalo de nuevo.') from None
+        staged = None
+        if intake(item):
+            staged = mesa_intake.store(item.id, doc_id, content)
+            saved = {'id': None}
+        else:
+            try:
+                service = pendientes.build_pending_drive_service()
+                folder_id = ensure_folder(service, item)
+                saved = service.files().create(body={'name': doc_id + '-' + filename, 'parents': [folder_id]},
+                    media_body=MediaIoBaseUpload(io.BytesIO(content), mimetype=mime, resumable=False),
+                    fields='id', supportsAllDrives=True).execute()
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(502, 'No se pudo guardar el documento en Drive. Inténtalo de nuevo.') from None
         item.documents = item.documents + [{'id': doc_id, 'drive_id': saved['id'], 'name': filename,
             'kind': kind, 'sha256': digest, 'size': len(content), 'mime': mime,
             'uploaded_by': profile.username, 'at': datetime.utcnow().isoformat() + 'Z'}]
         reopen(item)
         event(item, profile, 'document_uploaded', document_id=doc_id, kind=kind)
-        db.commit()
-        return serialize(item)
+        try:
+            db.commit()
+        except Exception:
+            if staged:
+                staged.unlink(missing_ok=True)
+            raise
+        return serialize(item,profile)
 
 
 @router.get('/cases/{case_id}/documents/{document_id}')
@@ -416,8 +664,9 @@ def download_document(case_id: str, document_id: str, preview: bool = False, pro
         if not doc:
             raise HTTPException(404, 'Documento no encontrado.')
         try:
-            content = pendientes.build_pending_drive_service().files().get_media(
-                fileId=doc['drive_id'], supportsAllDrives=True).execute()
+            content = (mesa_intake.read(item.id, doc) if intake(item) and not doc.get('drive_id') else
+                       pendientes.build_pending_drive_service().files().get_media(
+                           fileId=doc['drive_id'], supportsAllDrives=True).execute())
         except Exception:
             raise HTTPException(502, 'No se pudo descargar el documento.') from None
         from urllib.parse import quote
@@ -561,6 +810,8 @@ def read_case_document(item, document_id):
     doc = next((d for d in item.documents if d['id'] == document_id), None)
     if not doc:
         raise HTTPException(404, 'Documento no encontrado en este movimiento.')
+    if intake(item) and not doc.get('drive_id'):
+        return doc, mesa_intake.read(item.id, doc)
     if doc.get('size', 0) > MAX_BYTES:
         raise HTTPException(413, 'La extracción admite hasta 25 MB.')
     try:
@@ -574,19 +825,58 @@ def read_case_document(item, document_id):
 
 
 @router.get('/cases/{case_id}/documents/{document_id}/pages/{page}/image')
-def preview_document_page(case_id: str, document_id: str, page: int, sha256: str,
+def preview_document_page(case_id: str, document_id: str, page: int, sha256: str, visual: bool=False,
                           profile: AccessProfile = Depends(current_access_profile)):
     access(profile)
-    if not profile.is_admin or not profile.can_operate('pendientes'):
+    if not profile.is_admin:
         raise HTTPException(403, 'La revisión visual corresponde a operación.')
     with SessionLocal() as db:
         item = find_case(db, case_id, profile)
         doc, content = read_case_document(item, document_id)
         if sha256 != doc['sha256']:
             raise HTTPException(409, 'La imagen y la extracción corresponden a versiones distintas. Vuelve a leer el documento.')
+    if visual:
+        import base64
+        from fastapi.responses import JSONResponse
+        from services.mesa_preview import studio_page
+        data=studio_page(content,page)
+        data['lines']=[]
+        try:
+            data['lines']=mesa_ocr.read_pages(base64.b64decode(data['image']))[0]['lines']
+        except (HTTPException, KeyError, IndexError):
+            pass
+        return JSONResponse(data,headers={'Cache-Control':'no-store, private'})
     from services.mesa_preview import render_page
     return Response(render_page(content, page), media_type='image/png', headers={
         'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff'})
+
+
+def verified_reading(doc, content):
+    # read_case_document has already checked the live Drive bytes against SHA-256.
+    # Only reuse server-generated, complete snapshots for this extractor version.
+    saved = doc.get('extraction_snapshot') or {}
+    specialized = doc.get('kind') in gmm.KINDS
+    if (saved.get('schema_version') == mesa_extraction.VERSION
+            and (not specialized or saved.get('gmm_version') == gmm.VERSION)
+            and saved.get('document_sha256') == doc['sha256'] and not saved.get('partial')):
+        if saved.get('catalog_revision'):
+            return {**{k:v for k,v in saved.items() if k not in ('catalog_revision','variant')},
+                    'candidates':[c for c in saved['candidates'] if not c.get('rule_field')]}
+        return saved
+    if specialized:
+        return mesa_documents.extract_candidates(content, kind=doc['kind'])
+    return mesa_documents.extract_candidates(content)
+
+
+def case_reading(item,doc,content):
+    reading=verified_reading(doc,content)
+    claim=next((e for e in reversed(item.history) if e['action']=='claim'),{})
+    if item.status in ('reviewing','validated') and claim.get('catalog_revision'):
+        return mesa_rules.apply(mesa_rules.Catalog.model_validate(claim['rule_catalog']),
+                                claim['catalog_revision'],doc,reading)
+    if intake(item) and item.data.get('workflow')=='emision_gmm' and not claim.get('catalog_revision'):
+        return mesa_rules.basic_reading(doc,reading)
+    return reading
 
 
 @router.post('/cases/{case_id}/documents/{document_id}/extract')
@@ -595,22 +885,67 @@ def extract_document(case_id: str, document_id: str, profile: AccessProfile = De
     with SessionLocal() as db:
         item = find_case(db, case_id, profile)
         doc, content = read_case_document(item, document_id)
-        return {**mesa_documents.extract_candidates(content), 'revision': item.revision,
+        reading=case_reading(item,doc,content)
+        preview=None
+        if profile.is_admin and doc['kind']==gmm.PROOF:
+            from types import SimpleNamespace
+            preview=mesa_rules.report(SimpleNamespace(status=item.status,history=item.history,data=item.data,
+                documents=[{**d,'extraction_snapshot':reading} if d['id']==document_id else d for d in item.documents]))
+        return {**reading, 'preview_report':preview, 'revision': item.revision,
                 'document_id': doc['id'], 'sha256': doc['sha256'], 'document_name': doc['name']}
+
+
+class IdentityCheck(RevisionRequest):
+    person: str = Field(min_length=1, max_length=200)
+    complete: bool
+    certified: bool
+    address_matches: bool
+    proof_id: str = Field(default='', max_length=64)
+    replacement: str = Field(default='', max_length=64)
+    document_sha256: str = Field(min_length=64,max_length=64)
+
+
+@router.post('/cases/{case_id}/documents/{document_id}/identity-check')
+def check_identity(case_id: str, document_id: str, request: IdentityCheck,
+                   profile: AccessProfile = Depends(current_access_profile)):
+    access(profile, write=True)
+    with SessionLocal() as db:
+        item = find_case(db, case_id, profile)
+        require_owner(item, profile)
+        doc, _ = read_case_document(item, document_id)
+        if not intake(item) or mesa_claims.is_claim(item.data) or doc['kind'] != gmm.ID:
+            raise HTTPException(422, 'Selecciona una identificación de Emisión.')
+        if doc['sha256'] != request.document_sha256 or not request.person.strip():
+            raise HTTPException(409, 'Verifica la versión y la persona de la identificación.')
+        if request.proof_id:
+            proof, _ = read_case_document(item, request.proof_id)
+            if proof['kind'] != gmm.PROOF or request.address_matches:
+                raise HTTPException(422, 'Elige un comprobante del expediente.')
+        if request.replacement:
+            other, _ = read_case_document(item, request.replacement)
+            if other['kind']!=gmm.ID or other['id']==doc['id'] or other.get('identity_check',{}).get('replacement'):
+                raise HTTPException(422, 'Selecciona la identificación que sustituye a esta copia.')
+        reserve(db,item,request.revision)
+        check = {**request.model_dump(exclude={'revision'}), 'actor':profile.username,
+                 'at':datetime.utcnow().isoformat()+'Z'}
+        item.documents = [{**d,'identity_check':check} if d['id']==document_id else d for d in item.documents]
+        event(item,profile,'identity_checked',document_id=document_id,evidence=check,comment=request.person.strip())
+        db.commit()
+        return serialize(item,profile)
 
 
 class EvidenceReview(RevisionRequest):
     document_sha256: str = Field(min_length=64, max_length=64)
     candidate_id: str = Field(min_length=64, max_length=64)
     decision: Literal['confirmed', 'corrected', 'rejected']
-    role: Literal['contractor', 'insured', 'representative', 'agent', 'issuer', 'other']
-    person: str = Field(min_length=1, max_length=200)
+    role: Literal['contractor', 'insured', 'representative', 'agent', 'issuer', 'other', 'unassigned']
+    person: str = Field(max_length=200)
     corrected_value: str = Field(default='', max_length=200)
     reason: str = Field(default='', max_length=1000)
 
     @model_validator(mode='after')
     def review_complete(self):
-        if not self.person.strip():
+        if self.role != "unassigned" and not self.person.strip():
             raise ValueError('Identifica la persona o entidad del dato.')
         if self.decision != 'confirmed' and not self.reason.strip():
             raise ValueError('Explica la corrección o descarte.')
@@ -627,26 +962,72 @@ def review_extraction(case_id: str, document_id: str, request: EvidenceReview,
         raise HTTPException(403, 'La revisión documental corresponde a operación.')
     with SessionLocal() as db:
         item = find_case(db, case_id, profile)
+        if item.status!='reviewing' and (intake(item) or item.status not in ('draft','correction') or not mesa_available(profile)):
+            raise HTTPException(409, 'Abre el cotejo de un expediente en revisión para guardar decisiones.')
+        # Merge only edits to other fields in the same review, never a stale
+        # decision on this field or a different submission, assignment or file.
+        if request.revision!=item.revision:
+            newer=[e for e in item.history if e['revision']>request.revision]
+            if (item.status!='reviewing' or not newer or any(
+                e['action']!='evidence_reviewed' or
+                (e['document_id']==document_id and e['evidence']['candidate_id']==request.candidate_id)
+                for e in newer)):
+                raise HTTPException(409, 'El expediente o este dato cambió. Actualiza el cotejo antes de guardar.')
         doc, content = read_case_document(item, document_id)
         if request.document_sha256 != doc['sha256']:
             raise HTTPException(409, 'La revisión no corresponde a esta versión del documento.')
-        reading = mesa_documents.extract_candidates(content)
+        reading = case_reading(item, doc, content)
         candidate = next((c for c in reading['candidates'] if c['id'] == request.candidate_id), None)
         if not candidate:
             raise HTTPException(409, 'La evidencia cambió. Vuelve a leer el documento.')
-        reserve(db, item, request.revision)
+        reserve(db, item, item.revision)
         decision = {**request.model_dump(exclude={'revision'}), 'original': candidate,
                     'value': request.corrected_value.strip() if request.decision == 'corrected' else candidate['value'],
                     'actor': profile.username, 'at': datetime.utcnow().isoformat() + 'Z'}
         item.documents = [{**d, 'extraction_snapshot': reading,
                            'extraction_reviews': d.get('extraction_reviews', []) + [decision]}
                           if d['id'] == document_id else d for d in item.documents]
-        reopen(item)
+        # Complete missing snapshots for dossiers handed in before automatic preparation.
+        if intake(item) and not mesa_claims.is_claim(item.data):
+            docs=list(item.documents)
+            for i,other in enumerate(docs):
+                if other.get('extraction_snapshot') or other['kind']=='Facturas XML':
+                    continue
+                try:
+                    _,raw=read_case_document(item,other['id'])
+                    docs[i]={**other,'extraction_snapshot':case_reading(item,other,raw)}
+                except HTTPException:
+                    continue
+            item.documents=docs
+        # An evidence decision annotates the same originals. Only edits to the
+        # application or documents require a new submission during a review.
+        if item.status != 'reviewing':
+            reopen(item)
         event(item, profile, 'evidence_reviewed', document_id=document_id,
               extraction_id=reading['extraction_id'], evidence=decision,
               comment=f"{request.decision}: {candidate['field']} · {request.role} · {request.person}")
         db.commit()
-        return serialize(item)
+        return serialize(item,profile)
+
+
+class ReviewNotes(RevisionRequest):
+    text: str = Field(max_length=6000)
+
+
+@router.put('/cases/{case_id}/review-notes')
+def save_review_notes(case_id: str, request: ReviewNotes, profile: AccessProfile = Depends(current_access_profile)):
+    access(profile, write=True)
+    if not profile.is_admin:
+        raise HTTPException(403, 'Solo un administrativo puede editar los hallazgos.')
+    with SessionLocal() as db:
+        item = find_case(db, case_id, profile)
+        if item.status not in ('reviewing','validated','correction'):
+            raise HTTPException(409, 'El expediente no está disponible para editar notas.')
+        draft = review_notes(item, mesa_rules.report(item))
+        reserve(db, item, request.revision)
+        event(item, profile, 'review_notes_saved', review_draft={**draft,'text':request.text.strip()})
+        db.commit()
+        return serialize(item,profile)
 
 
 class ClaimCheckReview(RevisionRequest):
@@ -667,6 +1048,10 @@ def review_claim_check(case_id: str, request: ClaimCheckReview,
         raise HTTPException(403, 'Esta revisión corresponde a operación.')
     with SessionLocal() as db:
         item = find_case(db, case_id, profile)
+        if not intake(item) and profile.is_admin and not mesa_available(profile):
+            require_owner(item, profile)
+        if intake(item):
+            require_owner(item, profile)
         assessment = mesa_claim_review.assess(item.data, item.documents, item.history)
         if not assessment or request.assessment_fingerprint != assessment['fingerprint']:
             raise HTTPException(409, 'El expediente cambió. Revisa la evaluación actual.')
@@ -696,7 +1081,8 @@ def review_claim_check(case_id: str, request: ClaimCheckReview,
                 raise HTTPException(422, 'La página indicada no existe.')
             evidence = {'document_id':doc['id'],'sha256':doc['sha256'],'page':request.page}
         reserve(db, item, request.revision)
-        reopen(item)
+        if not intake(item):
+            reopen(item)
         event(item, profile, 'claim_check_reviewed', rule_id=request.rule_id,
               assessment_fingerprint=assessment['fingerprint'], source_version=assessment['version'],
               source_url=assessment['case_management']['source_url'] if program else rule['source_url'],
@@ -704,7 +1090,7 @@ def review_claim_check(case_id: str, request: ClaimCheckReview,
               result=request.result, comment=request.comment.strip(), evidence=evidence,
               patient_diagnosis_documented=request.patient_diagnosis_documented if program else False)
         db.commit()
-        return serialize(item)
+        return serialize(item,profile)
 
 
 @router.post('/cases/{case_id}/documents/{document_id}/confirm-extraction')
@@ -713,6 +1099,10 @@ def confirm_extraction(case_id: str, document_id: str, request: ExtractionConfir
     access(profile, write=True)
     with SessionLocal() as db:
         item = find_case(db, case_id, profile)
+        if not intake(item) and profile.is_admin and not mesa_available(profile):
+            require_owner(item, profile)
+        if intake(item):
+            raise HTTPException(409, 'Confirma los datos en la revisión administrativa del expediente.')
         doc, content = read_case_document(item, document_id)
         candidates = mesa_documents.extract_candidates(content)['candidates']
         evidence = next((c for c in candidates if c['field'] == request.field and c['value'] == request.value and c['page'] == request.page), None)
@@ -736,7 +1126,7 @@ def confirm_extraction(case_id: str, document_id: str, request: ExtractionConfir
         event(item, profile, 'extraction_confirmed', document_id=doc['id'], sha256=doc['sha256'],
               evidence={**evidence, 'target_field': target_field}, before=before, after=new_data)
         db.commit()
-        return serialize(item)
+        return serialize(item,profile)
 
 
 @router.post('/cases/{case_id}/generate-form')
@@ -744,6 +1134,10 @@ def generate_official_form(case_id: str, request: RevisionRequest, profile: Acce
     access(profile, write=True)
     with SessionLocal() as db:
         item = find_case(db, case_id, profile)
+        if not intake(item) and profile.is_admin and not mesa_available(profile):
+            require_owner(item, profile)
+        if intake(item):
+            raise HTTPException(409, 'Confirma los datos en la revisión administrativa del expediente.')
         if item.revision != request.revision:
             raise HTTPException(409, 'El expediente cambió. Recárgalo antes de generar.')
         content, metadata = mesa_documents.generate_form(item.data, item.id, item.revision)
@@ -769,4 +1163,4 @@ def generate_official_form(case_id: str, request: RevisionRequest, profile: Acce
         event(item, profile, 'form_generated', document_id=doc_id, template_sha256=metadata['template_sha256'],
               source_revision=request.revision, comment='Borrador parcial. No satisface el requisito de solicitud completa y firmada.')
         db.commit()
-        return serialize(item)
+        return serialize(item,profile)

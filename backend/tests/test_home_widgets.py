@@ -60,6 +60,20 @@ class HomeWidgetTests(unittest.TestCase):
             set_home_widgets(HomeWidgetPayload(module_keys=["finanzas"]), restricted)
         self.assertEqual(error.exception.status_code, 403)
 
+    @patch.dict("os.environ", {"MESA_OWNER_USERNAME": "owner@example.com", "MESA_OPERATOR_USERNAMES": ""})
+    def test_mesa_card_requires_mesa_access_and_persists(self):
+        owner = profile("owner@example.com", {"pendientes": "lectura"})
+        other = profile("other@example.com", {"pendientes": "ninguno"})
+        self.assertIn("mesa_control", get_home_widgets(owner)["selected"])
+        self.assertNotIn("mesa_control", get_home_widgets(other)["allowed"])
+        set_home_widgets(HomeWidgetPayload(module_keys=["mesa_control", "pendientes"]), owner)
+        self.assertEqual(get_home_widgets(owner)["selected"], ["mesa_control", "pendientes"])
+        with self.assertRaises(HTTPException) as error:
+            set_home_widgets(HomeWidgetPayload(module_keys=["mesa_control"]), other)
+        self.assertEqual(error.exception.status_code, 403)
+        with patch.dict("os.environ", {"MESA_OWNER_USERNAME": "new-owner@example.com"}):
+            self.assertEqual(get_home_widgets(owner)["selected"], ["mesa_control", "pendientes"])
+
     def test_duplicate_card_is_rejected(self):
         user = profile("user@example.com", {"clientes": "lectura"})
         with self.assertRaises(HTTPException) as error:

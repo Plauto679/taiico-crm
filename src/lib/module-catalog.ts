@@ -1,4 +1,4 @@
-import { Home, ArchiveRestore, BarChart3, Briefcase, CakeSlice, Calendar, ChartNoAxesCombined, ClipboardList, ContactRound, DatabaseZap, DollarSign, FilePenLine, HandCoins, Landmark, Mail, MailCheck, Megaphone, PartyPopper, ScrollText, UserCog, UserRoundCog, UserRoundSearch, Users } from 'lucide-react';
+import { ScanText, Home, ArchiveRestore, BarChart3, Briefcase, CakeSlice, Calendar, ChartNoAxesCombined, ClipboardList, ContactRound, DatabaseZap, DollarSign, FilePenLine, HandCoins, Landmark, Mail, MailCheck, Megaphone, PartyPopper, ScrollText, UserCog, UserRoundCog, UserRoundSearch, Users } from 'lucide-react';
 
 // Shared by navigation and home cards; keys match backend/services/auth.py.
 export const MODULE_CATALOG = [
@@ -9,6 +9,7 @@ export const MODULE_CATALOG = [
   ['cumpleanos_agentes', 'Cumpleaños de agentes', '/cumpleanos-agentes', 'Agentes, claves y promotorías', PartyPopper],
   ['agentes', 'Agentes', '/agentes', 'Claves, cédulas y estatus MetLife', UserRoundCog],
   ['pendientes', 'Pendientes', '/pendientes', 'Emisión, servicios y siniestros', ClipboardList],
+  ['mesa_lector', 'Lector y Reglas de Mesa de Control', '/mesa-control/lector', 'Formatos, lectura y validación de documentos', ScanText],
   ['cartera', 'Cartera de Prospectadores', '/cartera', 'Asignación por póliza', Briefcase],
   ['prospectadores', 'Prospectadores', '/prospectadores', 'Catálogo, pagos y cartera', UserRoundSearch],
   ['cobranza_prospectadores', 'Cobranza para prospectadores', '/cobranza-prospectadores', 'Comisiones y distribución mensual', HandCoins],

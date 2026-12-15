@@ -21,6 +21,11 @@ const table = () => step('Consulta los resultados', 'Revisa los registros visibl
 // Targets refer to rendered controls, never to a recreated screen or an arbitrary fallback.
 // Read-only/review steps do not require performing a write to finish the guide.
 export const HELP_JOURNEYS: Record<ModuleId, JourneyStep[]> = {
+  mesa_lector: [
+    step('Elige el formato', 'Selecciona el ramo y la categoría del documento.', control('Formatos')),
+    step('Revisa las reglas', 'Compara los campos configurados para cada formato.', control('Reglas')),
+    step('Prueba los cambios', 'Ejecuta una simulación antes de publicar.', control('Pruebas')),
+  ],
   inicio: [
     step('Elige tu área de trabajo', 'Estas tarjetas abren los módulos permitidos para tu cuenta. Al entrar a uno, usa su signo de interrogación para iniciar su recorrido.', css('a[href="/clientes"], a[href="/cobranza"], a[href="/pendientes"]')),
     step('Consulta Ayuda', 'Desde Ayuda puedes buscar una tarea e iniciar su recorrido directamente en el módulo correspondiente.', css('a[href="/ayuda"]')),
