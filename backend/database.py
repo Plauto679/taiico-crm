@@ -105,6 +105,29 @@ class HomeWidgetPreference(Base):
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow, nullable=False)
 
 
+class CompanyAsset(Base):
+    __tablename__ = "company_assets"
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    code = Column(String(60), nullable=False, unique=True)
+    name = Column(String(150), nullable=False)
+    category = Column(String(50), nullable=False)
+    serial = Column(String(100), unique=True)
+    history = Column(JSON, nullable=False, default=list)
+    version = Column(Integer, nullable=False)
+    __mapper_args__ = {"version_id_col": version}
+
+
+class PortalAccount(Base):
+    __tablename__ = "portal_accounts"
+
+    id = Column(String(64), primary_key=True)
+    name = Column(String(100), nullable=False)
+    encrypted = Column(LargeBinary, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+    version = Column(Integer, nullable=False)
+    __mapper_args__ = {"version_id_col": version}
+
+
 class UserMailConfiguration(Base):
     __tablename__ = "user_mail_configurations"
 
@@ -1345,3 +1368,58 @@ class MesaCase(Base):
     folder_id = Column(String(200), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
+
+
+class ContactEvent(Base):
+    """Immutable manual interactions and accepted CRM dispatches."""
+    __tablename__ = "contact_events"
+    __table_args__ = (Index("ix_contact_timeline", "client_id", "occurred_at", "id"),)
+    id = Column(String(80), primary_key=True)
+    client_id = Column(String(36), ForeignKey("clients.id"), nullable=False)
+    policy_number = Column(String(100), nullable=False, index=True)
+    branch = Column(String(12), nullable=False)
+    username = Column(String(255), nullable=False)
+    occurred_at = Column(DateTime, nullable=False)
+    recorded_at = Column(DateTime, nullable=False, default=datetime.datetime.utcnow)
+    source = Column(String(30), nullable=False)
+    details = Column(JSON, nullable=False)
+    fingerprint = Column(String(64), nullable=False)
+
+
+class AIConfig(Base):
+    __tablename__ = 'ai_configs'
+    revision = Column(Integer, primary_key=True, autoincrement=False)
+    username = Column(String(255), nullable=False)
+    created_at = Column(DateTime, nullable=False)
+    settings = Column(JSON, nullable=False)
+    live_since = Column(DateTime, nullable=True)
+    history_before = Column(DateTime, nullable=True)
+
+
+class AIRun(Base):
+    __tablename__ = 'ai_runs'
+    id = Column(String(64), primary_key=True)
+    revision = Column(Integer, ForeignKey('ai_configs.revision'), nullable=False)
+    created_at = Column(DateTime, nullable=False, index=True)
+    thread = Column(String(64), nullable=False, index=True)
+    source_ids = Column(JSON, nullable=False)
+    historical = Column(Boolean, nullable=False)
+    state = Column(String(32), nullable=False)
+    version = Column(String(32), nullable=False)
+    result = Column(JSON, nullable=True)
+    usage = Column(JSON, nullable=False)
+    reserved = Column(Numeric(14,9), nullable=False)
+    feedback = Column(JSON, nullable=True)
+
+
+class ContactCase(Base):
+    """One operational task per request. Keep the original messages in Contacto."""
+    __tablename__ = 'contact_cases'
+    task_id = Column(String(36), ForeignKey('tasks.id'), primary_key=True)
+    task = relationship('Task')
+    client_id = Column(String(36), ForeignKey('clients.id'), nullable=False, index=True)
+    policy_number = Column(String(100), nullable=False)
+    intent = Column(String(40), nullable=False)
+    active_key = Column(String(64), unique=True, nullable=True)
+    revision = Column(Integer, nullable=False, default=1)
+    __mapper_args__ = {'version_id_col': revision}
