@@ -72,7 +72,7 @@ export function DocumentIntake({ agents, agent, onAgent, existing, disabled, upl
                     <div className="min-w-0 flex-1 basis-48"><div className="flex items-start gap-2 text-sm font-medium">
                         {!!files.length && <CheckCircle2 size={18} className="shrink-0 text-emerald-700"/>}{kind}{kind==='Documentos adicionales'?' (opcional)':''}
                     </div>
-                    {identity && <p className="mt-1 text-xs text-slate-600">{files.length} identificaciones recibidas. Adjunta un archivo por persona con ambas caras completas y el cotejo. Puedes seleccionar varios a la vez.</p>}
+                    {identity && <p className="mt-1 text-xs text-slate-600">{files.length} identificaciones recibidas. Adjunta un archivo por persona con ambas caras completas y la leyenda de cotejo del agente. Puedes seleccionar varios a la vez.</p>}
                     {emission && kind==='Comprobante de domicilio' && <p className="mt-1 text-xs text-slate-600">Obligatorio si falta el domicilio completo o difiere de la solicitud. Adjunta los comprobantes que correspondan.</p>}
                     {kind==='Carta Firma SUD' && <p className="mt-1 text-xs text-slate-600">Formato físico firmado o firma digital, incluido Sign Now.</p>}
                     {files.map(d=><p key={d.id} className="mt-1 break-all text-xs text-emerald-800">{d.name}</p>)}</div>

@@ -35,8 +35,8 @@ function reviewData(item: Case | null) {
     }
     return values;
 }
-const states: Record<string, string> = { draft: 'En preparación', submitted: 'En revisión · pendiente de cotejo', reviewing: 'Cotejo en curso', correction: 'Requiere corrección', validated: 'Validado por mesa' };
-const actions: Record<string, string> = { review_notes_saved:'Notas del cotejo actualizadas', identity_checked:'Identificación revisada', intake_confirmed:'Datos confirmados por mesa', claim_check_reviewed: 'Requisito de siniestro revisado', evidence_reviewed: 'Dato documental revisado', created: 'Expediente creado', edited: 'Datos actualizados', document_uploaded: 'Documento aportado', submit: 'Revisión automática solicitada', claim: 'Cotejo iniciado', correct: 'Corrección solicitada', validate: 'Validado por mesa', extraction_confirmed: 'Dato extraído confirmado', form_generated: 'Borrador oficial generado', pending_registered: 'Registro operativo vinculado', pending_registration_failed: 'Registro operativo pendiente de confirmar' };
+const states: Record<string, string> = { draft: 'En preparación', submitted: 'Pendiente de revisión administrativa', reviewing: 'Revisión en curso', correction: 'Requiere corrección', validated: 'Validado por mesa' };
+const actions: Record<string, string> = { review_notes_saved:'Notas de la revisión actualizadas', identity_checked:'Identificación revisada', intake_confirmed:'Datos confirmados por mesa', claim_check_reviewed: 'Requisito de siniestro revisado', evidence_reviewed: 'Dato documental revisado', created: 'Expediente creado', edited: 'Datos actualizados', document_uploaded: 'Documento aportado', submit: 'Revisión automática solicitada', claim: 'Revisión administrativa iniciada', correct: 'Corrección solicitada', validate: 'Validado por mesa', extraction_confirmed: 'Dato extraído confirmado', form_generated: 'Borrador oficial generado', pending_registered: 'Registro operativo vinculado', pending_registration_failed: 'Registro operativo pendiente de confirmar' };
 const reasons: Record<string, string> = { documento_faltante: 'Documento faltante', ilegible: 'Documento ilegible', vigencia: 'Vigencia', datos_inconsistentes: 'Datos inconsistentes', captura: 'Error de captura', firma: 'Firma', otro: 'Otro' };
 const identityFields = { paternal_surname: 'Apellido paterno', maternal_surname: 'Apellido materno', given_names: 'Nombre(s)', curp: 'CURP', email: 'Correo electrónico', phone: 'Teléfono' } as const;
 type Extraction = DocumentExtraction;
@@ -123,7 +123,7 @@ export function MesaControlView() {
         if (result.revision !== item.revision) {
             const fresh=await api<Case>('/cases/'+item.id);
             save(fresh);
-            if(fresh.revision!==result.revision || fresh.status!==item.status) throw new Error('El expediente cambió. Vuelve a abrir el cotejo.');
+            if(fresh.revision!==result.revision || fresh.status!==item.status) throw new Error('El expediente cambió. Vuelve a abrir la revisión.');
         }
         setExtraction(result);
     }
@@ -137,7 +137,7 @@ export function MesaControlView() {
                 await readDocument(updated, documentId || primary.id);
                 return;
             }
-            setComment(''); setTarget(''); setNotice(action === 'submit' ? 'Expediente recibido. La revisión automática comenzó y el equipo hará el cotejo. Código ' + updated.id.slice(0,8) : updated.pending_registration?.status === 'failed' ? 'Validación guardada. Falta confirmar el registro operativo; puedes reintentarlo abajo.' : 'Estado actualizado y registrado en el historial.');
+            setComment(''); setTarget(''); setNotice(action === 'submit' ? 'Expediente recibido. La lectura automática comenzó. El equipo revisará los documentos. Código ' + updated.id.slice(0,8) : updated.pending_registration?.status === 'failed' ? 'Validación guardada. Falta confirmar el registro operativo; puedes reintentarlo abajo.' : 'Estado actualizado y registrado en el historial.');
         });
     }
     const reviewText=reviewDraft??selected?.review_notes??'';
@@ -200,17 +200,17 @@ export function MesaControlView() {
                 {(selected || creating) && <div className="min-w-0 space-y-5">
                     {selected && canView && (
                         <section className="rounded-2xl border border-sky-200 bg-sky-50 p-5">
-                            <h2 className="font-semibold">Cotejo administrativo · {title(selected)}</h2>
+                            <h2 className="font-semibold">Revisión administrativa · {title(selected)}</h2>
                             <p className="my-2 text-sm">{readable.length} archivos disponibles. {selected.status==='submitted'
-                                ? (config?.can_review?'Al abrir el cotejo quedarás a cargo de la revisión.':'Pendiente de cotejo · Solo consulta.')
-                                : selected.status==='validated'?'Validado por Mesa · Solo consulta.':mine?'Revisa los originales y registra el resultado.':canCollaborate?'Cotejo compartido. Puedes confirmar y editar valores. La decisión final corresponde a '+reviewer+'.':'Solo consulta · Revisión a cargo de '+reviewer+'.'}</p>
-                            {(readable.length>0 || (selected.status==='submitted'&&config?.can_review)) && <button className={button} disabled={busy || dirty} onClick={() => openReview(isClaim && selected.status==='submitted' && config?.can_review ? undefined : primary?.id)}>{canCollaborate?'Abrir cotejo':consult && (selected.status!=='submitted'||!config?.can_review)?'Ver cotejo':'Abrir cotejo'}</button>}
+                                ? (config?.can_review?'Al abrir la revisión quedarás a cargo del expediente.':'Pendiente de revisión · Solo consulta.')
+                                : selected.status==='validated'?'Validado por Mesa · Solo consulta.':mine?'Revisa los originales y registra el resultado.':canCollaborate?'Revisión compartida. Puedes confirmar y editar valores. La decisión final corresponde a '+reviewer+'.':'Solo consulta · Revisión a cargo de '+reviewer+'.'}</p>
+                            {(readable.length>0 || (selected.status==='submitted'&&config?.can_review)) && <button className={button} disabled={busy || dirty} onClick={() => openReview(isClaim && selected.status==='submitted' && config?.can_review ? undefined : primary?.id)}>{canCollaborate?'Abrir revisión':consult && (selected.status!=='submitted'||!config?.can_review)?'Ver revisión':'Abrir revisión'}</button>}
                             {busy && !extraction && <p role="status" className="mt-2 text-sm">Leyendo la solicitud y la cotización…</p>}
                         </section>
                     )}
                     {selected && config?.can_view_review && selected.review_notes!==undefined && selected.status!=='submitted' &&
                     <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                        <label className="block font-semibold">Notas del cotejo para el agente
+                        <label className="block font-semibold">Notas de la revisión para el agente
                             <textarea className={field+' mt-2 font-normal'} rows={4} maxLength={6000} value={reviewText}
                                 placeholder="Agrega hallazgos o instrucciones para el agente."
                                 disabled={busy||!config.can_review||formDirty} onChange={e=>setReviewDraft(e.target.value)}/>
@@ -291,7 +291,7 @@ export function MesaControlView() {
                                 <a className="break-all text-sm text-sky-800 underline" href={`/api/mesa-control/cases/${selected.id}/documents/${doc.id}`}>{doc.name} · {doc.kind} · {new Date(doc.at).toLocaleDateString('es-MX')}</a>
                                 {config?.can_view_review && doc.kind !== 'Facturas XML' && <button className="text-sm underline disabled:opacity-40"
                                     disabled={busy || dirty}
-                                    onClick={() => openReview(doc.id)}>Cotejar documento</button>}
+                                    onClick={() => openReview(doc.id)}>Revisar documento</button>}
                             </div>)}
                             {extraction && config?.can_view_review && <DocumentEvidenceWorkspace report={extraction.preview_report||selected.rule_report} readOnly={!canCollaborate && (consult || !config.can_review)} key={extraction.document_id}
                                 caseId={selected.id} clientName={title(selected)} documents={readable}
@@ -315,7 +315,7 @@ export function MesaControlView() {
                                         const fresh=await api<Case>('/cases/'+selected.id);
                                         save(fresh);
                                         if(fresh.status==='reviewing') await readDocument(fresh,extraction.document_id);
-                                        throw new Error('El expediente cambió. Actualizamos el cotejo sin sobrescribir la decisión. Revisa el dato antes de volver a guardarlo.');
+                                        throw new Error('El expediente cambió. Actualizamos la revisión sin sobrescribir la decisión. Revisa el dato antes de volver a guardarlo.');
                                     });
                                     save(updated);
                                     setExtraction({ ...extraction, preview_report:undefined, revision: updated.revision });

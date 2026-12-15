@@ -416,7 +416,7 @@ def evaluate(catalog,product,records,reference,*,defer=False):
                 row.update(status='skip',detail='Documento ausente. Se conserva la lista de requisitos del trámite.')
                 continue
             if defer and (r.op=='equals' or r.relation!='all'):
-                row.update(status='pending',detail='El cruce se hará al terminar el cotejo de los datos del expediente.')
+                row.update(status='pending',detail='El cruce se hará cuando se hayan revisado todos los datos del expediente.')
                 continue
             def get(rec,key,mode):
                 candidates=rec['fields'].get(key,[])

@@ -109,18 +109,18 @@ export function DocumentEvidenceWorkspace({ report, readOnly, caseId, clientName
     function changePage(value:number){setPage(value);setSelected('');setZoom(100);}
     const focus=fields.find(c=>c.id===selected);
     const checks=report?.results.filter(r=>r.status!=='skip')||[];
-    return <dialog ref={panel} aria-label="Cotejo administrativo" onCancel={event => {
+    return <dialog ref={panel} aria-label="Revisión administrativa" onCancel={event => {
         event.preventDefault();
         if (!disabled) onClose();
     }} className="m-auto h-[96dvh] max-h-[96dvh] w-[97vw] max-w-[97vw] overflow-auto rounded-xl bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/60">
         <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-[#163b59] px-5 py-3 text-white">
-            <h2 className="break-words font-semibold">Cotejo administrativo · {clientName}</h2>
+            <h2 className="break-words font-semibold">Revisión administrativa · {clientName}</h2>
             <button type="button" disabled={disabled} className="rounded-lg border border-white/50 px-3 py-2 text-sm" onClick={onClose}>Volver al expediente</button>
         </header>
         <div className="px-4 pb-4">
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <label className="min-w-0 max-w-full text-sm font-semibold">Documento
-                <select aria-label="Documento para cotejar" className="ml-2 max-w-[65vw] rounded-lg border p-2 font-normal lg:max-w-[45vw]" disabled={disabled} value={extraction.document_id} onChange={e=>onDocument(e.target.value)}>
+                <select aria-label="Documento para revisar" className="ml-2 max-w-[65vw] rounded-lg border p-2 font-normal lg:max-w-[45vw]" disabled={disabled} value={extraction.document_id} onChange={e=>onDocument(e.target.value)}>
                     {documents.map((d,i)=><option key={d.id} value={d.id}>{i+1}. {d.kind} · {d.name}</option>)}
                 </select>
             </label>
@@ -130,7 +130,7 @@ export function DocumentEvidenceWorkspace({ report, readOnly, caseId, clientName
             <strong>{r.name} · {({error:'Error',pass:'Cumple',review:'Revisión manual',pending:'Pendiente',warning:'Aviso'} as Record<string,string>)[r.status]}</strong> · {r.detail}
             {r.status!=='pending'&&r.evidence.map((e,i)=><span key={i} className="ml-2">{fieldLabel(e.key)} · {e.value} (pág. {e.page})</span>)}
             {r.status==='pending'&&!!report?.remaining&&' Faltan '+report.remaining+' datos del expediente.'}
-            {r.status==='error'&&' Puedes solicitar corrección sin terminar el cotejo.'}
+            {r.status==='error'&&' Puedes solicitar corrección sin terminar la revisión.'}
         </p>)}
         {disabled && <p role="status" className="py-2 text-sm">Procesando…</p>}
         {error && <p role="alert" className="bg-red-50 p-2 text-red-900">{error}</p>}

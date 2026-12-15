@@ -39,7 +39,7 @@ def notify(item):
     send_email_smtp(
         subject=f'Mesa de Control · {area} · Expediente {item.id[:8]}',
         body=(f'Se recibió el expediente {item.id[:8]} en Mesa de Control para {area}.\n'
-              'Consulta los documentos y las observaciones del agente en el CRM para realizar el cotejo.\n\n'
+              'Consulta los documentos y las observaciones del agente en el CRM para revisar el expediente.\n\n'
               f'https://taiico-crm.com/mesa-control?expediente={item.id}'),
         recipients=[recipient], cc_recipients=[], settings=settings, respect_agent_preferences=False)
 

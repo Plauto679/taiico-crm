@@ -748,10 +748,10 @@ def test_document_intake_no_rfc_through_review_and_verified_transfer(app, monkey
     monkeypatch.setattr(mesa.pendientes,'build_pending_drive_service',lambda:drive)
     monkeypatch.setattr(mesa.pendientes,'_client_folder_for_row',lambda *a,**kw:dict(id='parent'))
     monkeypatch.setattr(mesa.mesa_pending,'register',lambda *args:dict(source='emision-servicios',url='/pendientes'))
-    assert call(client,item,'validate',comment='Cotejado',review_checks=['rules_reviewed']).status_code==422
+    assert call(client,item,'validate',comment='Revisado',review_checks=['rules_reviewed']).status_code==422
     item=confirm_extracted(client,item)
     assert item['rule_report']['remaining']==0
-    result = call(client,item,'validate',comment='Cotejado',review_checks=['rules_reviewed']).json()
+    result = call(client,item,'validate',comment='Revisado',review_checks=['rules_reviewed']).json()
     assert result['pending_registration']['status']=='registered'
     assert len(drive.files_saved)==5 and not list(tmp_path.glob('*/*'))
     with factory() as db:
@@ -934,7 +934,7 @@ def test_collaborative_intake_expiry_notes_and_conflicts(app,monkeypatch,tmp_pat
     assert decide(0,rev).status_code==200
     as_admin('second')
     assert decide(0,rev).status_code==409
-    result=decide(1,rev,decision='corrected',corrected_value='Nuevo valor',reason='Cotejado')
+    result=decide(1,rev,decision='corrected',corrected_value='Nuevo valor',reason='Verificado en el original')
     assert result.status_code==200
     item=result.json()
     assert [e['actor'] for e in item['documents'][0]['extraction_reviews']]==['reviewer','second']

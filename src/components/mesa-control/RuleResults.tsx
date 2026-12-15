@@ -12,7 +12,7 @@ export const docs:Record<string,string>={sud:'SUD',proof:'Comprobante de domicil
 export function RuleResults({report,files=[]}:{report:Report;files?:{id:string;name:string}[]}) {
   return <section className="min-w-0 space-y-3 rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-900">
     <h3 className="font-semibold">{report.revision?'Reglas de Mesa · versión '+report.revision:report.remaining!==undefined?'Validaciones de Mesa':'Resultado de la prueba'}</h3>
-    {!!report.remaining&&<p>Faltan {report.remaining} datos por cotejar en el expediente.</p>}
+    {!!report.remaining&&<p>Faltan {report.remaining} datos por revisar en el expediente.</p>}
     {!!report.unresolved?.length&&<p className="text-amber-800">Lectura pendiente o parcial · {report.unresolved.map(id=>files.find(f=>f.id===id)?.name||'Documento').join(', ')}</p>}
     {report.reference && <p>Fecha de recepción · {report.reference}</p>}
     {report.records.map((r,i)=><details key={i} open={!report.revision} className="rounded-lg border border-slate-200 p-3">

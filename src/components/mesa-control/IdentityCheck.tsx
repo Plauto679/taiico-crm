@@ -23,12 +23,12 @@ export function IdentityCheck({doc,documents,signals,disabled,save,label}:{doc:D
     const others=documents.filter(d=>d.id!==doc.id && d.kind===doc.kind && !d.identity_check?.replacement);
     return <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm">
         <h4 className="font-semibold">Revisión de la identificación</h4>
-        <p>{signals.mark?'Se detectó texto de cotejo. Verifica leyenda, nombre, fecha y firma.':'No se reconoció la leyenda de cotejo. Verifica el original.'}</p>
+        <p>{signals.mark?'Se detectó una posible leyenda de cotejo. Verifica que el agente haya indicado «Cotejado contra original» y revisa su nombre, clave, fecha y firma.':'No se reconoció la leyenda de cotejo. Verifica el original.'}</p>
         <p>{signals.front && signals.back?'Se reconocieron indicios de ambas caras.':'No se reconocieron ambas caras.'} {signals.edge?'Hay texto junto al borde. Posible recorte. ':''}Comprueba las cuatro esquinas y que todos los datos sean legibles.</p>
         {!signals.address && <p className="text-amber-900">Domicilio o CP sin lectura completa. Si falta en la identificación, exige un comprobante.</p>}
         {!!signals.unread.length && <p className="text-amber-900">Sin lectura segura · {signals.unread.map(label).join(', ')}</p>}
         {save && <details className="border-t border-sky-200 pt-2">
-            <summary className="cursor-pointer font-semibold text-sky-900">{prior?'Revisar resultado guardado · '+prior.person:'Registrar cotejo, integridad y domicilio'}</summary>
+            <summary className="cursor-pointer font-semibold text-sky-900">{prior?'Revisar resultado guardado · '+prior.person:'Verificar leyenda de cotejo, integridad y domicilio'}</summary>
             <fieldset disabled={disabled} className="mt-3 space-y-3">
                 <label className="block">Persona identificada<input maxLength={200} className={field} value={person} onChange={e=>setPerson(e.target.value)}/></label>
                 {!!others.length && <label className="block">Versión del documento<select className={field} value={replacement} onChange={e=>setReplacement(e.target.value)}>
@@ -36,7 +36,7 @@ export function IdentityCheck({doc,documents,signals,disabled,save,label}:{doc:D
                     {others.map(d=><option key={d.id} value={d.id}>Sustituida por {d.name} · {d.id.slice(0,6)}</option>)}
                 </select></label>}
                 {!replacement && <>
-                    <Question label="¿Cotejada contra original?" value={certified} set={setCertified}/>
+                    <Question label="¿El agente indicó «Cotejado contra original» en la identificación?" value={certified} set={setCertified}/>
                     <Question label="¿Ambas caras completas, legibles y sin recortes?" value={complete} set={setComplete}/>
                     <Question label="¿El domicilio está completo y coincide con la solicitud?" value={matches} set={setMatches}/>
                     {matches==='no' && <label className="block">Comprobante de domicilio verificado<select className={field} value={proof} onChange={e=>setProof(e.target.value)}>

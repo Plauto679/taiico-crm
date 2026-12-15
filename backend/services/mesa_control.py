@@ -212,7 +212,7 @@ def identity_missing(item):
         if check.get('replacement') in active:
             continue
         if not check.get('complete') or not check.get('certified') or check.get('replacement'):
-            result.append(f'Identificación {i} · revisar cotejo y documento íntegro')
+            result.append(f'Identificación {i} · verificar la leyenda de cotejo del agente y la integridad del documento')
         if check and not check.get('address_matches') and check.get('proof_id') not in proofs:
             result.append(f'Identificación {i} · comprobante de domicilio')
     return result
@@ -963,7 +963,7 @@ def review_extraction(case_id: str, document_id: str, request: EvidenceReview,
     with SessionLocal() as db:
         item = find_case(db, case_id, profile)
         if item.status!='reviewing' and (intake(item) or item.status not in ('draft','correction') or not mesa_available(profile)):
-            raise HTTPException(409, 'Abre el cotejo de un expediente en revisión para guardar decisiones.')
+            raise HTTPException(409, 'Inicia la revisión del expediente para guardar decisiones.')
         # Merge only edits to other fields in the same review, never a stale
         # decision on this field or a different submission, assignment or file.
         if request.revision!=item.revision:
@@ -972,7 +972,7 @@ def review_extraction(case_id: str, document_id: str, request: EvidenceReview,
                 e['action']!='evidence_reviewed' or
                 (e['document_id']==document_id and e['evidence']['candidate_id']==request.candidate_id)
                 for e in newer)):
-                raise HTTPException(409, 'El expediente o este dato cambió. Actualiza el cotejo antes de guardar.')
+                raise HTTPException(409, 'El expediente o este dato cambió. Actualiza la revisión antes de guardar.')
         doc, content = read_case_document(item, document_id)
         if request.document_sha256 != doc['sha256']:
             raise HTTPException(409, 'La revisión no corresponde a esta versión del documento.')
