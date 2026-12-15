@@ -49,6 +49,7 @@ export function updateReaderPermission(username: string, enabled: boolean, revis
 }
 
 export function getAccessConfig(): Promise<{
+    gmail?: Record<string, GmailGrant>;
     reader?: ReaderPermissions;
     modules: AccessModuleConfig[];
     promotorias: string[];
@@ -85,5 +86,13 @@ export function updateAccessUser(input: AccessUserInput): Promise<{ user: Access
 export function deleteAccessUser(username: string): Promise<{ success: boolean }> {
     return fetchFromApi(`/accesos/users/${encodeURIComponent(username)}`, {
         method: 'DELETE',
+    });
+}
+
+export type GmailGrant = {enabled: boolean; revision: number};
+export function updateGmailPermission(username: string, enabled: boolean, revision: number) {
+    return fetchFromApi<Record<string, GmailGrant>>('/accesos/gmail', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, enabled, revision }),
     });
 }

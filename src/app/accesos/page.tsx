@@ -15,6 +15,7 @@ export default async function AccesosPage() {
             <AccesosView
                 initialUsers={usersResponse.users}
                 initialReader={config.reader}
+                initialGmail={config.gmail}
                 modules={config.modules}
                 promotorias={config.promotorias}
                 agents={agentsResponse.agents}

@@ -1,3 +1,4 @@
+import { auditQuery } from '@/lib/audit-status';
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
@@ -40,7 +41,7 @@ export function middleware(request: NextRequest) {
 
     // If no token and trying to access protected route, redirect to login
     if (!token) {
-        return sameOriginRedirect(request, '/login');
+        return sameOriginRedirect(request, '/login' + (path === '/pendientes' ? auditQuery(request.nextUrl.searchParams) : ''));
     }
 
     return NextResponse.next();

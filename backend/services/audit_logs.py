@@ -58,6 +58,8 @@ def _entity(payload: dict[str, Any], path: str) -> tuple[str | None, str | None]
 
 
 def _action(method: str, path: str) -> str:
+    if path.startswith("/portales/") and path.endswith("/reveal"):
+        return "Consultar contraseña"
     last = path.rstrip("/").split("/")[-1].replace("-", " ")
     verbs = {"POST": "Crear/Ejecutar", "PUT": "Actualizar", "PATCH": "Actualizar", "DELETE": "Eliminar"}
     return f"{verbs.get(method, method)} · {last}"
@@ -75,6 +77,8 @@ async def capture_request(request: Request) -> tuple[str | None, dict[str, Any]]
         username = read_session_token(token)
     except HTTPException:
         return None, {}
+    if _module_for_path(request.url.path) == "portales":
+        return username, {}
     payload: dict[str, Any] = {}
     content_type = request.headers.get("content-type", "")
     if "application/json" in content_type:
@@ -84,7 +88,7 @@ async def capture_request(request: Request) -> tuple[str | None, dict[str, Any]]
                 payload = ({'search_only': bool(parsed.get('search_only')), 'message_length': len(str(parsed.get('message', '')))}
                            if request.url.path == '/plauto/chat' else
                            {'private_workspace': True, 'fields': sorted(parsed.keys())}
-                           if request.url.path.startswith('/redes-sociales') else _safe_value(parsed))
+                           if request.url.path.startswith(('/redes-sociales', '/communications', '/contact-cases', '/ai/')) else _safe_value(parsed))
         except (UnicodeDecodeError, json.JSONDecodeError):
             payload = {}
     return username, payload

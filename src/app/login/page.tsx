@@ -1,5 +1,6 @@
 'use client';
 
+import { auditQuery } from '@/lib/audit-status';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -29,7 +30,9 @@ export default function LoginPage() {
             });
 
             window.localStorage.setItem('taiico_last_activity', String(Date.now()));
-            router.push('/');
+            const filters = auditQuery(new URLSearchParams(window.location.search));
+            if (filters) router.replace('/pendientes' + filters);
+            else router.push('/');
         } catch {
             setError('Credenciales inválidas. Por favor intente de nuevo.');
         } finally {

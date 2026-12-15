@@ -63,15 +63,18 @@ MODULES = (
     "cobranza_prospectadores",
     "estados_agentes",
     "clientes",
+    "contacto",
     "polizas",
     "recluta",
     "dashboards",
+    "portales",
     "configuracion_mail",
     "mails_automaticos",
     "carga_bases",
     "accesos",
     "cotizaciones",
     "logs",
+    "activos",
     "rrhh",
     "campanas",
     "finanzas",
@@ -115,15 +118,18 @@ MODULE_LABELS = {
     "cobranza_prospectadores": "Cobranza para prospectadores",
     "estados_agentes": "Estados de Prospectadores",
     "clientes": "Clientes",
+    "contacto": "Contacto con Clientes",
     "polizas": "Pólizas",
     "recluta": "Recluta",
     "dashboards": "Dashboards",
+    "portales": "Portales",
     "configuracion_mail": "Configuración de Mail",
     "mails_automaticos": "Mails automáticos",
     "carga_bases": "Carga de bases",
     "accesos": "Accesos",
     "cotizaciones": "Cotizaciones",
     "logs": "Logs",
+    "activos": "Activos",
     "rrhh": "RRHH",
     "campanas": "Campañas",
     "finanzas": "Finanzas",
@@ -270,6 +276,7 @@ def _default_module_permissions(role: str, promotorias: tuple[str, ...]) -> dict
         permissions = {module: "ninguno" for module in MODULES}
 
     # New modules must be explicitly enabled in the access workbook.
+    permissions["contacto"] = "ninguno"
     permissions["cumpleanos"] = "ninguno"
     permissions["cumpleanos_agentes"] = "ninguno"
     permissions["agentes"] = "ninguno"
@@ -332,6 +339,11 @@ def _read_user_directory(
                 permissions[module] = defaults[module]
         for module in UNIVERSAL_READ_MODULES:
             permissions[module] = "lectura"
+        if role != "admin" or permissions.get("clientes") not in {"lectura", "operacion"}:
+            permissions["contacto"] = "ninguno"
+        if role != "admin":
+            permissions["portales"] = "ninguno"
+            permissions["activos"] = "ninguno"
         profiles[username] = AccessProfile(
             username=username,
             role=role,
@@ -388,6 +400,11 @@ def _normalize_module_permissions(
     }
     for module in UNIVERSAL_READ_MODULES:
         permissions[module] = "lectura"
+    if role != "admin" or permissions.get("clientes") not in {"lectura", "operacion"}:
+        permissions["contacto"] = "ninguno"
+    if role != "admin":
+        permissions["portales"] = "ninguno"
+        permissions["activos"] = "ninguno"
     return permissions
 
 
@@ -429,6 +446,14 @@ def _ensure_user_headers(sheet) -> dict[str, int]:
             column = sheet.max_column + 1
             sheet.cell(row=1, column=column, value=header)
             headers[header] = column
+            if header in {MODULE_COLUMNS["portales"], MODULE_COLUMNS["activos"]}:
+                module = "activos" if header == MODULE_COLUMNS["activos"] else "portales"
+                # Preserve existing central admins' defaults when adding the column.
+                for row in range(2, sheet.max_row + 1):
+                    role = str(sheet.cell(row, headers["Rol"]).value).strip().casefold()
+                    scopes = _split_access_values(sheet.cell(row, headers["Promotoria"]).value or "")
+                    defaults = _default_module_permissions(role, PROMOTORIAS if "*" in scopes else scopes)
+                    sheet.cell(row, column, _permission_label(defaults[module]))
     return headers
 
 

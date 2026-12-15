@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import closing
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StrictBool
-from services import mesa_rules
+from services import mesa_rules, contact_gmail
 from services.authorization import current_access_profile
 
 from services import auth
@@ -18,6 +18,8 @@ def get_access_config(profile=Depends(current_access_profile)):
     if mesa_rules.manages_access(profile):
         with closing(mesa_rules.connect()) as db:
             config['reader'] = mesa_rules.permission_panel(profile, db)
+    if contact_gmail.manages(profile):
+        config["gmail"]=contact_gmail.permissions(profile)
     return config
 
 
@@ -98,3 +100,8 @@ def remove_access_user(username: str):
             detail=f"No se pudo eliminar el usuario: {exc}",
         ) from exc
     return {"success": True}
+
+
+@router.put("/gmail")
+def update_gmail_permission(payload: ReaderPermission, profile=Depends(current_access_profile)):
+    return contact_gmail.set_permission(profile, payload.username, payload.enabled, payload.revision)

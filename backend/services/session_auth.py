@@ -9,7 +9,7 @@ import secrets
 import time
 from pathlib import Path
 
-from fastapi import Cookie, HTTPException
+from fastapi import Cookie, HTTPException, Request
 
 
 COOKIE_NAME = "taiico_session"
@@ -36,13 +36,14 @@ def _secret() -> bytes:
     return SECRET_PATH.read_text(encoding="utf-8").strip().encode()
 
 
-def create_session_token(username: str) -> str:
+def create_session_token(username: str, *, preview: str | None = None) -> str:
     now = int(time.time())
     payload = json.dumps(
         {
             "sub": username.strip().casefold(),
             "iat": now,
-            "exp": now + session_idle_seconds(),
+            "exp": now + (min(900, session_idle_seconds()) if preview else session_idle_seconds()),
+            **({"preview": preview} if preview else {}),
         },
         separators=(",", ":"),
     ).encode()
@@ -51,7 +52,7 @@ def create_session_token(username: str) -> str:
     return f"{encoded.decode()}.{base64.urlsafe_b64encode(signature).rstrip(b'=').decode()}"
 
 
-def read_session_token(token: str) -> str:
+def session_claims(token: str) -> dict:
     try:
         encoded, supplied_signature = token.split(".", 1)
         expected = hmac.new(_secret(), encoded.encode(), hashlib.sha256).digest()
@@ -61,12 +62,23 @@ def read_session_token(token: str) -> str:
         payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
         if int(payload["exp"]) < int(time.time()):
             raise ValueError("expired session")
-        return str(payload["sub"])
+        if not payload.get("sub"):
+            raise ValueError("missing subject")
+        return payload
     except Exception as exc:
         raise HTTPException(status_code=401, detail="Invalid or expired session") from exc
 
 
-def current_username(taiico_session: str | None = Cookie(default=None)) -> str:
+def read_session_token(token: str) -> str:
+    return str(session_claims(token)["sub"])
+
+
+def current_username(request: Request, taiico_session: str | None = Cookie(default=None)) -> str:
     if not taiico_session:
         raise HTTPException(status_code=401, detail="Authentication required")
-    return read_session_token(taiico_session)
+    claims = session_claims(taiico_session)
+    if claims.get("preview"):
+        if getattr(request.state, "preview", None) != claims["preview"]:
+            raise HTTPException(403, "Vista no autorizada")
+        return claims["preview"]
+    return claims["sub"]

@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import {
     ReaderPermissions,
-    updateReaderPermission,
+    updateReaderPermission, GmailGrant, updateGmailPermission,
     AccessModuleConfig,
     AccessAgentOption,
     AccessPermission,
@@ -55,17 +55,20 @@ function toInput(user: AccessUser): AccessUserInput {
 
 export function AccesosView({
     initialUsers,
-    initialReader,
+    initialReader, initialGmail,
     modules,
     promotorias,
     agents,
 }: {
     initialUsers: AccessUser[];
+    initialGmail?: Record<string, GmailGrant>;
     initialReader?: ReaderPermissions;
     modules: AccessModuleConfig[];
     promotorias: string[];
     agents: AccessAgentOption[];
 }) {
+    const [gmail, setGmail] = useState(initialGmail);
+    const [gmailEnabled, setGmailEnabled] = useState(false);
     const [reader, setReader] = useState(initialReader);
     const [readerEnabled, setReaderEnabled] = useState(false);
     const [users, setUsers] = useState(initialUsers);
@@ -78,6 +81,7 @@ export function AccesosView({
         () => modules.filter((module) => module.key !== 'inicio'),
         [modules],
     );
+    const grant = editing && !isCreate && editing.role === 'admin' ? gmail?.[editing.username.toLowerCase()] : undefined;
     const canAssignReader = !!editing && !isCreate && editing.role === 'admin'
         && reader?.users[editing.username.toLowerCase()] !== undefined;
     const selectedAgent = useMemo(
@@ -101,6 +105,7 @@ export function AccesosView({
     function openEdit(user: AccessUser) {
         setError('');
         setIsCreate(false);
+        setGmailEnabled(!!gmail?.[user.username.toLowerCase()]?.enabled);
         setReaderEnabled(reader?.users[user.username.toLowerCase()] === true);
         setEditing(toInput(user));
     }
@@ -155,16 +160,25 @@ export function AccesosView({
             if (changeReader && readerEnabled && editing.module_permissions.pendientes !== 'operacion') {
                 throw new Error('El lector requiere Operación en Pendientes.');
             }
-            const onlyReader = changeReader && previous && JSON.stringify(editing) === JSON.stringify(toInput(previous));
+            const changeGmail = grant && gmailEnabled !== grant.enabled;
+            const onlyReader = (changeReader || changeGmail) && previous && JSON.stringify(editing) === JSON.stringify(toInput(previous));
             const response = onlyReader ? { user: previous } : isCreate
                 ? await createAccessUser(payload)
                 : await updateAccessUser(payload);
+            if (changeGmail && grant) {
+                try {
+                    setGmail(await updateGmailPermission(editing.username, gmailEnabled, grant.revision));
+                } catch (e) {
+                    if (!onlyReader) throw new Error('Se guardó el usuario. Revisa el permiso de Gmail y vuelve a intentarlo.');
+                    throw e;
+                }
+            }
             if (changeReader && reader) {
                 try {
                     setReader(await updateReaderPermission(editing.username, readerEnabled, reader.revision));
                     window.location.reload();
                 } catch (e) {
-                    if (!onlyReader) throw new Error('Se guardaron los cambios en Drive. El permiso del lector quedó pendiente. Recarga Accesos y verifica el permiso.');
+                    if (!onlyReader || changeGmail) throw new Error('Se guardaron los demás cambios. El permiso del lector quedó pendiente. Recarga Accesos y verifica el permiso.');
                     throw e;
                 }
             }
@@ -379,6 +393,14 @@ export function AccesosView({
                             <div className="md:col-span-2">
                                 <p className="mb-2 text-sm font-semibold text-slate-700">Permisos por módulo</p>
                                 <div className="grid gap-3 md:grid-cols-3">
+                                    {grant && <label className="text-sm font-semibold text-slate-700">
+                                        Sincronización de correo con Contacto con Clientes
+                                        <select className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal"
+                                            disabled={saving} value={gmailEnabled?'si':'no'} onChange={e=>setGmailEnabled(e.target.value==='si')}>
+                                            <option value="no">Sin permiso</option><option value="si">Permitir activación</option>
+                                        </select>
+                                        <span className="text-xs font-normal text-slate-600">Requiere Mail, acceso a Clientes y operación en Contacto. El titular activa la lectura en Mail. Revocar detiene la sincronización.</span>
+                                    </label>}
                                     {canAssignReader && (
                                         <label className="text-sm font-semibold text-slate-700">
                                             Lector y Reglas de Mesa de Control
