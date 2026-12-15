@@ -54,10 +54,10 @@ export default function RootLayout({
     <html lang="es">
       <body>
         <div className="flex h-screen bg-gray-100">
-          <SessionActivityGuard />
           <Plauto />
           <Sidebar />
           <main className="min-w-0 flex-1 flex flex-col overflow-hidden bg-[#34587C]">
+            <SessionActivityGuard />
             <ModuleHelp />
             <div className="relative min-h-0 flex-1 overflow-hidden"><NavigationProgress />{children}</div>
           </main>

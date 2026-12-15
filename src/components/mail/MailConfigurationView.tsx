@@ -1,5 +1,6 @@
 'use client';
 
+import { GmailSettings } from '@/components/contacto/GmailPilot';
 import { FormEvent, useEffect, useState } from 'react';
 import { fetchFromApi } from '@/lib/api';
 
@@ -91,7 +92,7 @@ export function MailConfigurationView() {
             </form>
 
             <section className="rounded-xl bg-white p-6 shadow">
-                <h2 className="text-xl font-semibold text-gray-900">Cómo obtener el permiso de Gmail</h2>
+                <h2 className="text-xl font-semibold text-gray-900">Cómo configurar el envío con Gmail</h2>
                 <ol start={0} className="mt-4 list-decimal space-y-3 pl-5 text-sm text-gray-700">
                     <li>
                         Intenta entrar a{' '}
@@ -108,6 +109,7 @@ export function MailConfigurationView() {
                 </ol>
                 <a href="https://support.google.com/accounts/answer/185833?hl=es" target="_blank" rel="noreferrer" className="mt-5 inline-block text-sm font-medium text-blue-700 hover:underline">Abrir instrucciones oficiales de Google</a>
             </section>
+            <GmailSettings email={status.email_address}/>
         </div>
     );
 }

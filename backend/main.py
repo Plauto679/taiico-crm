@@ -1,15 +1,17 @@
+from contextlib import asynccontextmanager
 import os
 import time
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Depends, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from services import activos, portales, impersonation
+from services import expediente_api
 from services import dashboards, polizas, cobranza, renovaciones, cumpleanos, cumpleanos_agentes, agentes, cartera, auth, clientes, ingestion, drive_sources, renewal_ingestion, renewal_agent_api, client_email_directory, whatsapp, pendientes, mail_configuration, automatic_mails, recluta, password_management, base_loads, accesos, cotizaciones, audit_logs, rrhh, campanas, finanzas, gestion_comercial, time_machine, prospectadores, cobranza_prospectadores, home_widgets
 from services.agent_scope import profile_allows_insurer
 from services import agent_statements, renewal_mail_drafts
-from services import sura_emision
+from services import sura_emision, contact_history, ai_observation, contact_gmail
 from services.mesa_access import mesa_visible
-from services import mesa_rules, mesa_dispatch
-from contextlib import asynccontextmanager
+from services import mesa_rules
 from services.login_security import login_rate_limiter, secure_cookie_for
 from services.authorization import current_access_profile, require_module_access
 from services.session_auth import (
@@ -27,10 +29,15 @@ is_production = os.getenv("TAIICO_ENV", "development").strip().casefold() == "pr
 
 @asynccontextmanager
 async def lifespan(app):
+    from services import mesa_dispatch
     stop_mesa = mesa_dispatch.start_worker()
+    stop = ai_observation.start_worker()
+    stop_gmail = contact_gmail.start_worker()
     try:
         yield
     finally:
+        stop.set()
+        stop_gmail.set()
         stop_mesa.set()
 
 
@@ -87,6 +94,8 @@ async def audit_mutations(request: Request, call_next):
     if not audit_logs.should_audit(request):
         return await call_next(request)
     username, payload = await audit_logs.capture_request(request)
+    if request.url.path == "/suplantacion/salir":
+        payload = {"username": getattr(request.state, "preview", None)}
     try:
         response = await call_next(request)
     except Exception:
@@ -203,9 +212,10 @@ async def change_password(
 
 
 @app.get("/session")
-async def session(profile=Depends(current_access_profile)):
+async def session(request: Request, profile=Depends(current_access_profile)):
     return {
         "authenticated": True,
+        "preview": getattr(request.state, "preview", None),
         "username": profile.username,
         "role": profile.role,
         "promotorias": profile.promotorias,
@@ -213,7 +223,9 @@ async def session(profile=Depends(current_access_profile)):
         "aseguradoras": profile.aseguradoras,
         "allowed_insurers": [value for value in ("Metlife", "SURA", "AARCO_AXA", "Promotoria SURA") if profile_allows_insurer(profile, value)],
         "module_permissions": {**profile.module_permissions,
-                               "mesa_lector": "operacion" if mesa_rules.allowed(profile) else "ninguno"},
+                               "suplantacion": "lectura" if impersonation.allowed(profile) else "ninguno",
+                               "mesa_lector": "operacion" if mesa_rules.allowed(profile) else "ninguno",
+                               "inteligencia": "operacion" if ai_observation.permitted(profile) else "ninguno"},
         "mesa_access": mesa_visible(profile),
         "central_admin": profile.is_central_admin,
     }
@@ -225,6 +237,8 @@ async def refresh_session(
     response: Response,
     username: str = Depends(current_username),
 ):
+    if getattr(request.state, "preview", None):
+        return {"authenticated": True, "username": username, "preview": username, "expires": impersonation.session_claims(request.cookies[COOKIE_NAME])["exp"]}
     response.set_cookie(
         COOKIE_NAME,
         create_session_token(username),
@@ -258,6 +272,13 @@ def read_root():
 
 app.include_router(cobranza.router, dependencies=[Depends(require_module_access("cobranza"))])
 app.include_router(home_widgets.router)
+from services import contact_cases
+app.include_router(contact_cases.router)
+app.include_router(contact_history.router)
+app.include_router(contact_gmail.router)
+from services import contact_whatsapp
+app.include_router(contact_whatsapp.router)
+app.include_router(ai_observation.router)
 app.include_router(renovaciones.router, dependencies=[Depends(require_module_access("renovaciones"))])
 app.include_router(cumpleanos.router, dependencies=[Depends(require_module_access("cumpleanos"))])
 app.include_router(cumpleanos_agentes.router, dependencies=[Depends(require_module_access("cumpleanos_agentes"))])
@@ -274,7 +295,10 @@ app.include_router(renewal_ingestion.router, dependencies=[Depends(require_modul
 app.include_router(renewal_agent_api.router)
 app.include_router(client_email_directory.router, dependencies=[Depends(require_module_access("clientes"))])
 app.include_router(whatsapp.router, dependencies=[Depends(require_module_access("renovaciones", operation=True))])
+app.include_router(expediente_api.router)
 app.include_router(pendientes.router, dependencies=[Depends(require_module_access("pendientes"))])
+app.include_router(portales.router)
+app.include_router(activos.router)
 app.include_router(mail_configuration.router, dependencies=[Depends(require_module_access("configuracion_mail"))])
 app.include_router(automatic_mails.router, dependencies=[Depends(require_module_access("mails_automaticos"))])
 app.include_router(recluta.router, dependencies=[Depends(require_module_access("recluta"))])
@@ -282,6 +306,8 @@ app.include_router(base_loads.router, dependencies=[Depends(require_module_acces
 app.include_router(accesos.router, dependencies=[Depends(require_module_access("accesos", operation=True))])
 app.include_router(cotizaciones.public_router)
 app.include_router(cotizaciones.router, dependencies=[Depends(require_module_access("cotizaciones"))])
+app.include_router(impersonation.router)
+app.middleware("http")(impersonation.restrict_preview)
 app.include_router(audit_logs.router, dependencies=[Depends(require_module_access("logs"))])
 app.include_router(rrhh.router, dependencies=[Depends(require_module_access("rrhh"))])
 app.include_router(campanas.router, dependencies=[Depends(require_module_access("campanas"))])

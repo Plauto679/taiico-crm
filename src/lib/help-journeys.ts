@@ -26,6 +26,25 @@ export const HELP_JOURNEYS: Record<ModuleId, JourneyStep[]> = {
     step('Revisa las reglas', 'Compara los campos configurados para cada formato.', control('Reglas')),
     step('Prueba los cambios', 'Ejecuta una simulación antes de publicar.', control('Pruebas')),
   ],
+  activos: [
+    search(),
+    step('Consulta la disponibilidad', 'Filtra por estado para ver qué equipos están disponibles o en uso.', css('#asset-status')),
+    step('Revisa los movimientos', 'Abre el historial de un activo para consultar sus responsables anteriores.', control('Historial')),
+  ],
+  portales: [
+    search(),
+    step('Revisa el acceso', 'Cada tarjeta muestra el usuario y los agentes habilitados. Abre la cuenta para consultar sus datos.', css('main article')),
+  ],
+  inteligencia: [
+    step('Comprueba el alcance', 'Revisa si está pausado o en observación, y el consumo del mes.', css('#ai-status')),
+    step('Compara los modelos', 'Los resultados sintéticos son independientes de los clientes.', control('Comparativa')),
+    step('Define tus límites', 'Configura las funciones antes de autorizar el procesamiento.', control('Configuración')),
+  ],
+  contacto: [
+    search(),
+    step('Filtra la actividad', 'Despliega los filtros y aplica el periodo, canal o responsable que te interese.', css('form summary')),
+    step('Registra una llamada', 'Elige al cliente y su póliza antes de guardar. El próximo paso queda como nota.', control('Registrar contacto'), 'manual', 'Para registrar contactos necesitas permiso de operación.'),
+  ],
   inicio: [
     step('Elige tu área de trabajo', 'Estas tarjetas abren los módulos permitidos para tu cuenta. Al entrar a uno, usa su signo de interrogación para iniciar su recorrido.', css('a[href="/clientes"], a[href="/cobranza"], a[href="/pendientes"]')),
     step('Consulta Ayuda', 'Desde Ayuda puedes buscar una tarea e iniciar su recorrido directamente en el módulo correspondiente.', css('a[href="/ayuda"]')),
@@ -113,6 +132,7 @@ export const HELP_JOURNEYS: Record<ModuleId, JourneyStep[]> = {
     step('Revisa la versión', 'Comprueba fecha y versión. Restaurar abre la confirmación, todavía no reemplaza la base.', control('Restaurar'), 'click'),
     step('Comprueba la confirmación', 'Este es el diálogo real de restauración. Escribir RESTAURAR y confirmar reemplaza la base vigente. Para aprender no es necesario restaurar; termina la guía y cancela el diálogo.', css('.fixed input')),
   ],
+  suplantacion: [search(), step('Consulta una cuenta', 'Ver como abre la confirmación. Escribe tu propia contraseña solo si quieres iniciar la consulta.', control('Ver como'))],
   accesos: [
     step('Busca al usuario', 'Revisa la lista para localizar la cuenta correcta antes de editar sus permisos.', css('table')),
     step('Abre sus permisos', 'Haz clic en Editar en la cuenta que necesitas revisar.', control('Editar'), 'click'),
