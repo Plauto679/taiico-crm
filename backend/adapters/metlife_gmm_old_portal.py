@@ -5,6 +5,7 @@ import re
 import shutil
 import time
 import zipfile
+from services.portal_urls import DEFAULT_URLS
 from services.renewal_documents import extract_customer_documents
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +21,6 @@ from adapters.metlife_gmm_portal import (
     chrome_cdp_url,
     chrome_operation_lock,
     ensure_persistent_chrome,
-    ensure_credentials,
     now_iso,
     portal_page,
     policy_digits,
@@ -38,13 +38,8 @@ from services.client_folders import (
 from services.drive_folder_naming import is_process_folder_for, process_folder_name
 
 
-METLIFE_OLD_PORTAL_URL = (
-    "https://servicios.metlife.com.mx/wps/portal/agentes/!ut/p/a1/"
-    "04_Sj9CPykssy0xPLMnMz0vM0Q_0yU9PT03xLy3RL0hXVAQAEl7pog!!/"
-)
+METLIFE_OLD_PORTAL_URL = DEFAULT_URLS["metlife-old"]
 OLD_PORTAL_ADAPTER_NAME = "metlife_gmm_old_portal"
-OLD_USERNAME_ENV = "METLIFE_OLD_PORTAL_USERNAME"
-OLD_PASSWORD_ENV = "METLIFE_OLD_PORTAL_PASSWORD"
 CLIENT_FOLDERS_PARENT_ID_ENV = "GOOGLE_DRIVE_CLIENT_FOLDERS_PARENT_ID"
 
 OldPortalStopAfter = Literal[
@@ -215,11 +210,7 @@ def upload_files_idempotently(service, local_folder: Path, drive_folder_id: str)
 class MetLifeGmmOldPortalAdapter(MetLifeGmmPortalAdapter):
     """Adapter for Consultas > Doc. Contractual in the legacy agent portal."""
 
-    def __init__(self, *, username: str | None = None, password: str | None = None, **kwargs):
-        super().__init__(username=username, password=password, **kwargs)
-        # Never inherit the new portal or quotation credentials, even if absent.
-        self.username = username or os.getenv(OLD_USERNAME_ENV)
-        self.password = password or os.getenv(OLD_PASSWORD_ENV)
+    portal_key = "metlife-old"
 
     def run(
         self,
@@ -240,6 +231,7 @@ class MetLifeGmmOldPortalAdapter(MetLifeGmmPortalAdapter):
         drive_folder: dict[str, Any] | None = None
         try:
             with chrome_operation_lock(self.session_profile_dir), sync_playwright() as playwright:
+                self.portal_credentials()
                 ensure_persistent_chrome(self.session_profile_dir)
                 browser = playwright.chromium.connect_over_cdp(chrome_cdp_url(), timeout=30_000)
                 context = browser.contexts[0]
@@ -339,10 +331,7 @@ class MetLifeGmmOldPortalAdapter(MetLifeGmmPortalAdapter):
         )
 
     def login_old_portal(self, page) -> None:
-        self.username, self.password = ensure_credentials(
-            self.username, self.password,
-            username_env=OLD_USERNAME_ENV, password_env=OLD_PASSWORD_ENV,
-        )
+        username, secret = self.portal_credentials()
         body = page.locator("body")
         for _ in range(90):
             text = body.inner_text(timeout=10_000)
@@ -360,8 +349,8 @@ class MetLifeGmmOldPortalAdapter(MetLifeGmmPortalAdapter):
         user = page.locator("input[type='text']:visible").first
         if user.count() == 0:
             user = inputs.first
-        user.fill(self.username)
-        password.fill(self.password)
+        user.fill(username)
+        password.fill(secret)
         page.get_by_role("button", name="Ingresar", exact=True).click()
         page.get_by_text("Consultas", exact=True).wait_for(state="visible", timeout=90_000)
 

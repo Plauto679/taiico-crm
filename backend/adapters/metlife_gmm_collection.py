@@ -46,6 +46,8 @@ def parse_paid_until(value: str) -> date:
 class MetLifeGmmCollectionAdapter(MetLifeGmmPortalAdapter):
     """Independent read-only collector for the new MetLife agent portal."""
 
+    agent = "Cobranza"
+
     def check(self, task: MetLifeGmmPortalTask) -> MetLifeGmmCollectionResult:
         try:
             from playwright.sync_api import sync_playwright
@@ -57,6 +59,7 @@ class MetLifeGmmCollectionAdapter(MetLifeGmmPortalAdapter):
         page = None
         try:
             with chrome_operation_lock(self.session_profile_dir), sync_playwright() as playwright:
+                self.portal_credentials()
                 ensure_persistent_chrome(self.session_profile_dir)
                 browser = playwright.chromium.connect_over_cdp(chrome_cdp_url(), timeout=30_000)
                 context = browser.contexts[0]

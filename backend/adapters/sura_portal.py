@@ -6,9 +6,10 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 from playwright.sync_api import expect
+from services.portal_urls import DEFAULT_URLS
 from services.sura_renewals import full_key, shift_months
 
-URL = 'https://portalfuerzaventas.segurossura.com.mx/home'
+URL = DEFAULT_URLS["sura"]
 MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 REQUIRED_SELECTORS = {'emissions_detail', 'period', 'calendar', 'calendar_previous', 'calendar_next',
                       'calendar_month', 'calendar_day', 'rows', 'policy_link', 'start', 'end',
@@ -32,9 +33,8 @@ def load_selectors():
 @contextmanager
 def portal(*, headless=True):
     from playwright.sync_api import sync_playwright
-    username, password = os.getenv('SURA_PORTAL_USERNAME'), os.getenv('SURA_PORTAL_PASSWORD')
-    if not username or not password:
-        raise ValueError('Configura SURA_PORTAL_USERNAME y SURA_PORTAL_PASSWORD.')
+    from services.portal_store import credentials
+    username, password = credentials("sura", "Renovaciones")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel='chrome', headless=headless)
         context = browser.new_context(accept_downloads=True, locale='es-MX')

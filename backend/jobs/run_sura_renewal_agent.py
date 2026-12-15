@@ -13,6 +13,7 @@ sys.path.insert(0, str(BACKEND))
 from dotenv import load_dotenv
 load_dotenv(BACKEND / '.env', override=True)
 from database import SessionLocal, Policy, Renewal
+from services.portal_store import enabled
 from adapters.sura_portal import SuraPortal, portal, load_selectors, selector_path
 from services.sura_renewals import taiico_agent, match_policy, delivery_target, verify_pdf, full_key, shift_months
 from services.renewal_mail_drafts import prospector_contacts
@@ -128,7 +129,7 @@ def run(*, dry_run=False, portal_dry_run=False, review_now=False):
     mode = os.getenv('SURA_RENEWAL_MODE', 'review').lower()
     if mode not in {'review', 'delivery'}:
         raise ValueError('SURA_RENEWAL_MODE debe ser review o delivery.')
-    readiness = {'credentials': bool(os.getenv('SURA_PORTAL_USERNAME') and os.getenv('SURA_PORTAL_PASSWORD')),
+    readiness = {'credentials': enabled("sura", "Renovaciones"),
                  'selectors': selector_path().is_file(), 'enabled': os.getenv('SURA_RENEWAL_ENABLED', '').lower() == 'true'}
     if dry_run:
         with SessionLocal() as db:

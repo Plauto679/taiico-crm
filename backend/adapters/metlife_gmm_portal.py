@@ -10,6 +10,8 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from services.portal_urls import DEFAULT_URLS
+from services.portal_store import PortalError, credentials
 from services.renewal_documents import extract_customer_documents
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -21,11 +23,9 @@ from services.drive_folder_naming import is_process_folder_for, process_folder_d
 from services.client_folders import normalize_rfc, valid_client_rfc
 
 
-METLIFE_PORTAL_URL = "https://agentes.metlife.mx/"
+METLIFE_PORTAL_URL = DEFAULT_URLS["metlife"]
 METLIFE_CLIENTES_BETA_URL = "https://agentes.metlife.mx/app/graph-clients"
 TARGET_DRIVE_FOLDER_ID_ENV = "GOOGLE_DRIVE_RENEWALS_METLIFE_GMM_FOLDER_ID"
-USERNAME_ENV = "METLIFE_AGENT_PORTAL_USERNAME"
-PASSWORD_ENV = "METLIFE_AGENT_PORTAL_PASSWORD"
 CHROME_PROFILE_ENV = "METLIFE_CHROME_PROFILE_DIR"
 CHROME_CDP_PORT_ENV = "METLIFE_CHROME_CDP_PORT"
 DEFAULT_CHROME_CDP_PORT = 9223
@@ -268,18 +268,6 @@ def policy_candidate_match_score(
     return 0
 
 
-def ensure_credentials(username: str | None = None, password: str | None = None, *,
-                       username_env: str = USERNAME_ENV,
-                       password_env: str = PASSWORD_ENV) -> tuple[str, str]:
-    username = username or os.getenv(username_env)
-    password = password or os.getenv(password_env)
-    if not username or not password:
-        raise MetLifePortalAdapterError(
-            f"Missing MetLife credentials. Set {username_env} and {password_env}."
-        )
-    return username, password
-
-
 def create_drive_folder(service, parent_folder_id: str, name: str) -> dict[str, Any]:
     descriptor = process_folder_descriptor(name)
     existing = service.files().list(
@@ -333,6 +321,17 @@ def build_drive_service():
 
 
 class MetLifeGmmPortalAdapter:
+    portal_key = "metlife"
+    agent = "Renovaciones"
+
+    def portal_credentials(self):
+        if self.username and self.password:
+            return self.username, self.password
+        try:
+            return credentials(self.portal_key, self.agent)
+        except PortalError as exc:
+            raise MetLifePortalAdapterError(str(exc)) from None
+
     def __init__(
         self,
         *,
@@ -344,11 +343,8 @@ class MetLifeGmmPortalAdapter:
     ):
         self.headless = headless
         self.download_root = Path(download_root or tempfile.mkdtemp(prefix="taiico-metlife-downloads-"))
-        # Credentials are only required when the persistent browser is not
-        # already authenticated. This lets scheduled runs reuse a valid portal
-        # session without triggering a new login/MFA challenge.
-        self.username = username or os.getenv(USERNAME_ENV)
-        self.password = password or os.getenv(PASSWORD_ENV)
+        self.username = username
+        self.password = password
         self.session_profile_dir = Path(session_profile_dir or stable_chrome_profile_dir())
         self.steps: list[AdapterStepResult] = []
 
@@ -479,6 +475,7 @@ class MetLifeGmmPortalAdapter:
 
         try:
             with chrome_operation_lock(self.session_profile_dir), sync_playwright() as p:
+                self.portal_credentials()
                 ensure_persistent_chrome(self.session_profile_dir)
                 browser = p.chromium.connect_over_cdp(chrome_cdp_url(), timeout=30_000)
                 context = browser.contexts[0]
@@ -591,9 +588,7 @@ class MetLifeGmmPortalAdapter:
             )
 
     def login(self, page):
-        self.username, self.password = ensure_credentials(
-            self.username, self.password
-        )
+        username, secret = self.portal_credentials()
         for _ in range(60):
             body_text = page.locator("body").inner_text(timeout=10_000)
             if "Clientes Beta" in body_text:
@@ -608,8 +603,8 @@ class MetLifeGmmPortalAdapter:
         else:
             raise MetLifePortalAdapterError(f"Unknown MetLife login state at {page.url}")
 
-        page.locator("#username").fill(self.username)
-        page.locator("#password").fill(self.password)
+        page.locator("#username").fill(username)
+        page.locator("#password").fill(secret)
         page.locator("#signOnButtonSpan").click()
         page.wait_for_load_state("networkidle", timeout=60_000)
         for _ in range(18):

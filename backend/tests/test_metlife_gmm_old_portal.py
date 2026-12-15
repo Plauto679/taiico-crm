@@ -20,29 +20,19 @@ from adapters.metlife_gmm_portal import MetLifeGmmPortalTask, MetLifeGmmPortalAd
 
 
 class MetLifeGmmOldPortalTests(unittest.TestCase):
-    @patch.dict("os.environ", {
-        "METLIFE_AGENT_PORTAL_USERNAME": "new-user",
-        "METLIFE_AGENT_PORTAL_PASSWORD": "new-secret",
-        "METLIFE_OLD_PORTAL_USERNAME": "old-user",
-        "METLIFE_OLD_PORTAL_PASSWORD": "old-secret",
-    }, clear=True)
-    def test_portals_use_separate_credentials(self):
-        old = MetLifeGmmOldPortalAdapter()
-        new = MetLifeGmmPortalAdapter()
-        self.assertEqual((old.username, old.password), ("old-user", "old-secret"))
-        self.assertEqual((new.username, new.password), ("new-user", "new-secret"))
+    @patch("adapters.metlife_gmm_portal.credentials")
+    def test_portals_use_separate_credentials(self, resolve):
+        resolve.side_effect = lambda key, agent: (key, "secret")
+        self.assertEqual(MetLifeGmmOldPortalAdapter().portal_credentials()[0], "metlife-old")
+        self.assertEqual(MetLifeGmmPortalAdapter().portal_credentials()[0], "metlife")
 
-    @patch.dict("os.environ", {
-        "METLIFE_AGENT_PORTAL_USERNAME": "new-user",
-        "METLIFE_AGENT_PORTAL_PASSWORD": "new-secret",
-        "METLIFE_QUOTATION_PORTAL_PASSWORD": "quote-secret",
-    }, clear=True)
-    def test_missing_old_credentials_never_fall_back_to_other_portals(self):
-        old = MetLifeGmmOldPortalAdapter()
-        self.assertIsNone(old.username)
-        self.assertIsNone(old.password)
-        with self.assertRaisesRegex(MetLifePortalAdapterError, "METLIFE_OLD_PORTAL_PASSWORD"):
-            old.login_old_portal(MagicMock())
+    @patch("adapters.metlife_gmm_portal.credentials")
+    def test_missing_old_credentials_never_fall_back_to_other_portals(self, resolve):
+        from services.portal_store import PortalError
+        resolve.side_effect = PortalError("Configura la cuenta en Portales.")
+        with self.assertRaisesRegex(MetLifePortalAdapterError, "Portales"):
+            MetLifeGmmOldPortalAdapter().login_old_portal(MagicMock())
+        resolve.assert_called_once_with("metlife-old", "Renovaciones")
 
     @patch.dict("os.environ", {}, clear=True)
     def test_explicit_old_credentials_are_preserved(self):
