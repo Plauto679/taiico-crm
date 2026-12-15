@@ -14,6 +14,16 @@ from jobs.send_pending_report import configured_recipients, run, should_send, sh
 
 
 class PendingReportJobTests(unittest.TestCase):
+    def setUp(self):
+        # A forced daily report still evaluates the weekly and promotoria timers.
+        # Block transport as well as the delivery functions even on a live host.
+        for target in ("smtplib.SMTP", "smtplib.SMTP_SSL",
+                       "jobs.send_pending_report.deliver_pending_report",
+                       "jobs.send_pending_report.deliver_pending_reminder_report"):
+            guard = patch(target, side_effect=AssertionError("Unexpected delivery: " + target))
+            guard.start()
+            self.addCleanup(guard.stop)
+
     def test_default_recipients_match_operational_distribution(self):
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("PENDING_REPORT_AUTOMATION_RECIPIENTS", None)
@@ -64,7 +74,9 @@ class PendingReportJobTests(unittest.TestCase):
                 "recipients": configured_recipients(),
                 "generated_on": "2026-07-28",
             },
-        ) as daily_delivery:
+        ) as daily_delivery, patch(
+            "jobs.send_pending_report.should_send_reminder", return_value=False
+        ), patch("jobs.send_pending_report.due_promotoria_reports", return_value=[]):
             self.assertEqual(run(force=True), 0)
 
         daily_delivery.assert_called_once_with(

@@ -28,9 +28,13 @@ function parseEmails(value: string): string[] {
   ));
 }
 
+function weekdays(item: AutomaticMail) {
+  return item.days_of_week ?? [item.day_of_week ?? 0];
+}
+
 function scheduleLabel(item: AutomaticMail): string {
   const time = `${String(item.hour).padStart(2, '0')}:${String(item.minute).padStart(2, '0')}`;
-  if (item.cadence === 'weekly') return `${WEEKDAYS[item.day_of_week ?? 0]} a las ${time}`;
+  if (item.cadence === 'weekly') return `${weekdays(item).map(day=>WEEKDAYS[day]).join(', ')} a las ${time}`;
   if (item.cadence === 'monthly') return `Día ${item.day_of_month ?? 1} de cada mes a las ${time}`;
   return `Todos los días a las ${time}`;
 }
@@ -102,6 +106,10 @@ function AutomaticMailCard({
   }
 
   async function save() {
+    if (item.audit && draft.cadence === 'weekly' && !weekdays(draft).length) {
+      setError('Selecciona al menos un día de la semana.');
+      return;
+    }
     setBusy(true); setMessage(''); setError('');
     const payload: AutomaticMailUpdate = {
       enabled: draft.enabled,
@@ -110,6 +118,7 @@ function AutomaticMailCard({
       minute: Number(draft.minute),
       timezone: draft.timezone,
       day_of_week: draft.cadence === 'weekly' ? (draft.day_of_week ?? 0) : null,
+      days_of_week: item.audit && draft.cadence === 'weekly' ? weekdays(draft) : undefined,
       day_of_month: draft.cadence === 'monthly' ? (draft.day_of_month ?? 1) : null,
       sender: draft.sender,
       recipients: item.recipient_mode === 'dynamic' ? [] : parseEmails(recipients),
@@ -134,16 +143,30 @@ function AutomaticMailCard({
       </label>
     </div>
     <div className="grid gap-4 p-5 sm:grid-cols-2">
+      {item.audit && <p className="sm:col-span-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">Elige la frecuencia y la hora de CDMX. Antes del envío se actualiza la auditoría. Las personas destinatarias se determinan según sus permisos.</p>}
       <Field label="Periodicidad">
         <select value={draft.cadence} onChange={(event) => setDraft({ ...draft, cadence: event.target.value as AutomaticMail['cadence'] })} className={INPUT_CLASS}>
           <option value="daily">Diario</option><option value="weekly">Semanal</option><option value="monthly">Mensual</option>
         </select>
       </Field>
-      {draft.cadence === 'weekly' && <Field label="Día de la semana"><select value={draft.day_of_week ?? 0} onChange={(event) => setDraft({ ...draft, day_of_week: Number(event.target.value) })} className={INPUT_CLASS}>{WEEKDAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}</select></Field>}
+      {draft.cadence === 'weekly' && item.audit && <fieldset className="sm:col-span-2">
+        <legend className="mb-2 text-sm font-semibold text-slate-700">Días de la semana</legend>
+        <div className="flex flex-wrap gap-2">{WEEKDAYS.map((day,index)=>{
+          const selected=weekdays(draft);
+          const checked=selected.includes(index);
+          return <label key={day} className={'flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm '+(checked?'border-blue-500 bg-blue-50 text-blue-900':'border-slate-200 text-slate-700')}>
+            <input type="checkbox" checked={checked} onChange={()=>{
+              const days=checked ? selected.filter(n=>n!==index) : [...selected,index].sort((a,b)=>a-b);
+              setDraft({...draft,days_of_week:days,day_of_week:days[0]??null});
+            }}/>{day}
+          </label>;
+        })}</div>
+      </fieldset>}
+      {draft.cadence === 'weekly' && !item.audit && <Field label="Día de la semana"><select value={draft.day_of_week ?? 0} onChange={(event) => setDraft({ ...draft, day_of_week: Number(event.target.value) })} className={INPUT_CLASS}>{WEEKDAYS.map((day, index) => <option key={day} value={index}>{day}</option>)}</select></Field>}
       {draft.cadence === 'monthly' && <Field label="Día del mes"><input type="number" min={1} max={31} value={draft.day_of_month ?? 1} onChange={(event) => setDraft({ ...draft, day_of_month: Number(event.target.value) })} className={INPUT_CLASS} /></Field>}
       <Field label="Hora"><div className="grid grid-cols-2 gap-2"><input aria-label="Hora" type="number" min={0} max={23} value={draft.hour} onChange={(event) => setDraft({ ...draft, hour: Number(event.target.value) })} className={INPUT_CLASS} /><input aria-label="Minuto" type="number" min={0} max={59} value={draft.minute} onChange={(event) => setDraft({ ...draft, minute: Number(event.target.value) })} className={INPUT_CLASS} /></div></Field>
-      <Field label="Zona horaria"><input value={draft.timezone} onChange={(event) => setDraft({ ...draft, timezone: event.target.value })} className={INPUT_CLASS} /></Field>
-      <Field label="Remitente"><input type="email" value={draft.sender} onChange={(event) => setDraft({ ...draft, sender: event.target.value })} className={INPUT_CLASS} /></Field>
+      <Field label="Zona horaria"><input disabled={item.audit} value={draft.timezone} onChange={(event) => setDraft({ ...draft, timezone: event.target.value })} className={INPUT_CLASS} /></Field>
+      <Field label="Remitente"><input type="email" disabled={item.audit} value={draft.sender} onChange={(event) => setDraft({ ...draft, sender: event.target.value })} className={INPUT_CLASS} /></Field>
       {item.promotoria && <div className="sm:col-span-2"><Field label="Filtro fijo"><div className="rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm font-semibold text-violet-800">Promotoría = {item.promotoria}</div></Field></div>}
       <div className="sm:col-span-2">
         <Field label="Destinatarios">

@@ -29,7 +29,7 @@ from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
 
-from database import Client, MesaCase, SessionLocal
+from database import Client, MesaCase, Policy, Product, SessionLocal
 from services.auth import AccessProfile, PROMOTORIAS, list_access_profiles
 from services.authorization import current_access_profile, require_module_access
 from services.clientes import _assert_unique_rfc, _ensure_default_owner
@@ -766,6 +766,13 @@ def parse_pending_workbook(
             canonical = next((key for key in MESA_HEADERS if _normalized_header(key) == _normalized_header(header)), None)
             if canonical:
                 mesa_metadata[MESA_HEADERS[canonical]] = summary.pop(header)
+        # A stored count may be from the last edit. Never present it as today's
+        # elapsed time when a legacy record lacks its registration date.
+        start_header = AUTOMATIC_START_DATE_HEADERS.get(source.key)
+        for label, counter in DATE_COUNTER_PAIRS:
+            if label == start_header and label in summary and not _parse_pending_date(summary[label]):
+                if counter in summary:
+                    summary[counter] = ""
         summary.update(_derived_day_values(summary, today))
         rows.append({
             **mesa_metadata,
@@ -915,6 +922,57 @@ def scope_pending_rows(rows: list[dict], profile: AccessProfile) -> list[dict]:
     return rows
 
 
+def _emission_branch(summary: dict, policy_branch: str = "") -> str:
+    raw = _normalized_header(summary.get("Casificacion", "")).strip(" -")
+    product = _normalized_header(summary.get("Producto", ""))
+    request = _normalized_header(summary.get("Solicitud de", ""))
+    if policy_branch.upper() in {"GMM", "VIDA"}:
+        return "GMM" if policy_branch.upper() == "GMM" else "Vida"
+    if raw in {"vida", "vda"}:
+        return "Vida"
+    if raw in {"gmm", "medicalife", "gastos medicos mayores"}:
+        return "GMM"
+    if re.search(r"\bgmm\b|gastos medicos mayores", request):
+        return "GMM"
+    if re.search(r"\bvida\b", request):
+        return "Vida"
+    if re.search(r"\bgmm\b|medica ?life|gastos medicos mayores", product):
+        return "GMM"
+    if re.match(r"^(vida|vda|met4u|metalife|totalife|educalife|perfectlife|tempolife|flexilife|"
+                r"hombre clave|temporal grandes sumas|temporal 16 educalife|horizonte|retiro)\b", product):
+        return "Vida"
+    return ""
+
+
+def _classified_rows(rows: list[dict]) -> list[dict]:
+    # Apply only to CRM responses. The audit fingerprint depends on the original workbook.
+    numbers = {r["summary"].get("Póliza", "") for r in rows}
+    numbers = {number for number in numbers if len(number) >= 5}
+    policies = {}
+    if numbers:
+        with SessionLocal() as db:
+            policies = {number: (branch, rfc) for number, branch, rfc in (
+                db.query(Policy.policy_number, Product.branch, Client.rfc).select_from(Policy)
+                .join(Product).join(Client).filter(Policy.policy_number.in_(numbers))
+            )}
+    result = []
+    for row in rows:
+        summary = row["summary"]
+        if "Casificacion" not in summary:
+            result.append(row)
+            continue
+        branch, rfc = policies.get(summary.get("Póliza"), ("", ""))
+        if rfc and summary.get("RFC") and normalize_rfc(rfc) != normalize_rfc(summary["RFC"]):
+            branch = ""
+        value = _emission_branch(summary, branch)
+        result.append({**row, "summary": {**summary, "Casificacion": value}})
+    return result
+
+
+def _display_row(source_key: str, row: dict) -> dict:
+    return _classified_rows([row])[0] if source_key == "emision-servicios" else row
+
+
 def _filter_source_for_profile(result: dict, profile: AccessProfile) -> dict:
     rows = scope_pending_rows(result["rows"], profile)
     filtered = {**result, "rows": rows}
@@ -980,6 +1038,23 @@ CLAIM_OWNERS = {
     'metlife': 'dayana.noriega@taiico.com',
     'sura': 'gilberto.gonzalez@taiico.com',
 }
+
+
+def _claim_responsible(policy_number: str, requested: str) -> str:
+    number = clean_cell(policy_number).upper()
+    insurers = set()
+    if number:
+        with SessionLocal() as db:
+            column = func.upper(func.trim(Policy.policy_number))
+            match = (func.ltrim(column, '0') == number.lstrip('0')
+                     if number.isdigit() and number.lstrip('0') else column == number)
+            insurers = {insurer for insurer, in db.query(Policy.insurer_id).filter(match).distinct()}
+    selected = clean_cell(requested).casefold()
+    if len(insurers) == 1:
+        selected = CLAIM_OWNERS.get(next(iter(insurers)), selected)
+    if selected not in CLAIM_OWNERS.values():
+        raise HTTPException(422, 'Confirma la aseguradora. MetLife corresponde a Dayana y SURA a Gilberto.')
+    return _assigned_responsible(selected)
 
 
 def _assigned_responsible(requested: str) -> str:
@@ -1488,7 +1563,19 @@ def append_pending_record(workbook: bytes, source: PendingSource, values: dict[s
         header_columns[header]: clean_cell(value)
         for header, value in values.items()
     }
-    return _append_xlsx_row(workbook, source.sheet_name, next_row, indexed_values), next_row
+    updated = _append_xlsx_row(workbook, source.sheet_name, next_row, indexed_values)
+    _verify_registration_date(updated, source, next_row, values)
+    return updated, next_row
+
+
+def _verify_registration_date(workbook: bytes, source: PendingSource, row_number: int, expected: dict) -> None:
+    header = AUTOMATIC_START_DATE_HEADERS.get(source.key)
+    if not header or not expected.get(header):
+        return
+    parsed = parse_pending_workbook(workbook, source)
+    row = next((r for r in parsed["rows"] if r["source_row"] == row_number), None)
+    if not row or row["summary"].get(header) != expected[header]:
+        raise ValueError(f"No se guardó el cambio porque se alteró {header} en la fila {row_number}.")
 
 
 def _next_available_sheet_row(workbook: bytes, sheet_name: str, start_row: int) -> int:
@@ -1543,6 +1630,11 @@ def update_pending_record(
         raise ValueError("La base no contiene las columnas: " + ", ".join(missing))
     if not values:
         raise ValueError("No se recibieron cambios para guardar")
+    if source.key == "emision-servicios" and any(
+        _normalized_header(header) in {"casificacion", "clasificacion"} and value not in {"Vida", "GMM"}
+        for header, value in values.items()
+    ):
+        raise ValueError("Selecciona Vida o GMM en Clasificación.")
     automatic_date_header = AUTOMATIC_START_DATE_HEADERS.get(source.key)
     if automatic_date_header and any(
         _normalized_header(header) == _normalized_header(automatic_date_header)
@@ -1601,6 +1693,7 @@ def update_pending_record(
             change_comment,
             follow_up_date=history_date,
         )
+    _verify_registration_date(updated, source, source_row, current_row["summary"])
     return updated
 
 
@@ -1847,8 +1940,10 @@ def _upsert_sheet_cells(sheet_xml: str, updates: dict[tuple[int, int], str]) -> 
 
 def _upsert_cell_in_row(row_xml: str, row_number: int, column_number: int, value: str) -> str:
     cell_reference = f"{_column_letter(column_number)}{row_number}"
+    # Match self-closing cells first. Consuming their slash as an attribute
+    # would extend a blank status cell through the next populated date.
     cell_pattern = re.compile(
-        rf'<c\b[^>]*\br="{cell_reference}"[^>]*(?:/>|>.*?</c>)',
+        rf'<c\b[^>]*\br="{cell_reference}"(?:[^>]*/>|[^>]*>.*?</c>)',
         re.DOTALL,
     )
     existing = cell_pattern.search(row_xml)
@@ -1865,7 +1960,7 @@ def _upsert_cell_in_row(row_xml: str, row_number: int, column_number: int, value
         return row_xml[:-2] + f">{cell}</row>"
 
     insertion_point = row_xml.rfind("</row>")
-    for match in re.finditer(r'<c\b[^>]*\br="([A-Z]+)\d+"[^>]*(?:/>|>.*?</c>)', row_xml, re.DOTALL):
+    for match in re.finditer(r'<c\b[^>]*\br="([A-Z]+)\d+"(?:[^>]*/>|[^>]*>.*?</c>)', row_xml, re.DOTALL):
         if _column_number(match.group(1)) > column_number:
             insertion_point = match.start()
             break
@@ -2470,8 +2565,14 @@ async def get_pending_source(
         raise HTTPException(status_code=404, detail="Unknown pending source")
     try:
         filtered = _filter_source_for_profile(load_pending_source(source), profile)
+        if source_key == "emision-servicios":
+            filtered["rows"] = _classified_rows(filtered["rows"])
         filtered["access"]["agents"] = _agent_options_for_profile(profile)
-        filtered["access"]["admins"] = _admin_responsible_options()
+        if source_key == 'siniestros':
+            filtered['access']['admins'] = [
+                {'email': option['email'], 'label': ('MetLife · Dayana' if option['email']==CLAIM_OWNERS['metlife'] else 'SURA · Gilberto')}
+                for option in filtered['access']['admins'] if option['email'] in CLAIM_OWNERS.values()
+            ]
         return filtered
     except Exception as exc:
         raise HTTPException(
@@ -2564,7 +2665,7 @@ def create_siniestros_pending(
         "Estatus": request.estatus,
         "Promotoria": promotoria,
         "RFC Agente": _assigned_agent_rfc(request.rfc_agente, promotoria, profile),
-        "Responsable": _assigned_responsible(request.responsable),
+        "Responsable": _claim_responsible(request.poliza, request.responsable),
         "Recordatorio Futuro": request.recordatorio_futuro,
         **_automatic_creation_values(SOURCES["siniestros"]),
     }
@@ -2769,10 +2870,14 @@ def update_pending(
                 ),
                 "Responsable",
             )
-            assigned_responsible = _assigned_responsible(
-                clean_cell(merged_summary.get(responsible_header))
+            requested_owner = clean_cell(merged_summary.get(responsible_header))
+            assigned_responsible = (
+                _claim_responsible(merged_summary.get('Póliza', ''), requested_owner)
+                if source_key == 'siniestros' else _assigned_responsible(requested_owner)
             )
-            if any(_normalized_header(header) == "responsable" for header in values):
+            if (source_key == 'siniestros' and assigned_responsible != requested_owner) or any(
+                _normalized_header(header) == "responsable" for header in values
+            ):
                 values[responsible_header] = assigned_responsible
                 merged_summary[responsible_header] = assigned_responsible
             history_values = dict(values)
@@ -2845,7 +2950,7 @@ def update_pending(
                         "Los datos se guardaron, pero no fue posible sincronizar la carpeta: "
                         f"{exc}"
                     )
-        return {"updated": True, "row": updated_row, "folder_warning": folder_warning}
+        return {"updated": True, "row": _display_row(source_key, updated_row), "folder_warning": folder_warning}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except HTTPException:
@@ -2926,7 +3031,7 @@ def create_pending_follow_up(
             )
         if not updated_row:
             raise RuntimeError("El seguimiento se guardó, pero no pudo releerse desde Drive")
-        return {"updated": True, "date_header": date_header, "row": updated_row}
+        return {"updated": True, "date_header": date_header, "row": _display_row(source_key, updated_row)}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except HTTPException:
@@ -2950,7 +3055,7 @@ def get_pending_documents(
         _ensure_row_access(row, profile)
         if not row.get("folder_id"):
             return {
-                "row": row,
+                "row": _display_row(source_key, row),
                 "folder_missing": True,
                 "required_documents": _requirements_for_row(row, source_key),
                 "documents": [],
@@ -2971,7 +3076,7 @@ def get_pending_documents(
                     document['kind'] = mesa['kinds'][document['id']]
                     document['webViewLink'] = f"/api/pendientes/{source_key}/{source_row}/documents/{document['id']}"
         return {
-            "row": row,
+            "row": _display_row(source_key, row),
             "folder_missing": False,
             "required_documents": _requirements_for_row(row, source_key),
             "documents": documents,
@@ -3022,10 +3127,10 @@ def create_pending_folder(
         source, row = _get_pending_row(source_key, source_row, service)
         _ensure_row_access(row, profile, operation=True)
         if row.get("folder_id"):
-            return {"created": False, "row": row}
+            return {"created": False, "row": _display_row(source_key, row)}
         _create_folder_for_row(service, row)
         _clear_source_cache(source.key)
-        return {"created": True, "row": row}
+        return {"created": True, "row": _display_row(source_key, row)}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except HTTPException:
@@ -3088,6 +3193,13 @@ async def upload_pending_document(
                 supportsAllDrives=True,
             ).execute()
 
+        if source_key in ("emision-servicios", "siniestros"):
+            from services.expediente_audit import eligible, request_review
+            if eligible(row):
+                try:
+                    request_review(row)
+                except OSError:
+                    pass  # A scheduled review will retry. Do not lose upload history.
         required_names = {
             _normalized_header(requirement)
             for requirement in _requirements_for_row(row, source_key)
@@ -3126,7 +3238,7 @@ async def upload_pending_document(
             "replaced": bool(existing_document),
             "document": saved,
             "date_header": date_header,
-            "row": updated_row,
+            "row": _display_row(source_key, updated_row),
         }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

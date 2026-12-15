@@ -677,6 +677,27 @@ class PendingWorkbookTests(unittest.TestCase):
                 {"Tipo de Trámite": "Trámite anterior"},
             )
 
+    def test_status_edit_preserves_registration_date_after_self_closing_cell(self):
+        from services.pendientes import _upsert_cell_in_row
+        for status, start in (("L", "M"), ("H", "I")):
+            for ending in ("/>", " />"):
+                neighbor = f'<c r="{start}2" t="inlineStr"><is><t>2026-09-23 14:02</t></is></c>'
+                row = f'<row r="2"><c r="{status}2" s="1"{ending}{neighbor}</row>'
+                updated = _upsert_cell_in_row(row, 2, ord(status) - 64, "Concluido")
+                self.assertIn(neighbor, updated)
+                self.assertEqual(updated.count("<c "), 2)
+
+    def test_missing_registration_does_not_show_frozen_count(self):
+        for key, header, counter in (
+            ("emision-servicios", "Fecha Inicio", "Días Transcurridos"),
+            ("siniestros", "Fecha de registro de siniestro", "Dias desde registro del siniestro"),
+        ):
+            source = PendingSource(key, "Test", "TEST_ID", "file", "Base", 3)
+            workbook = workbook_bytes("Base", ["Nombre", header, counter, "12-ago-26"],
+                                      [["Uno", "", "13", ""], ["Dos", "2026-08-11", "3", ""]])
+            rows = parse_pending_workbook(workbook, source, today=date(2026, 8, 12))["rows"]
+            self.assertEqual([r["summary"][counter] for r in rows], ["", "1"])
+
     def test_creation_dates_are_assigned_automatically_by_source(self):
         created_at = datetime(2026, 8, 10, 14, 35)
         self.assertEqual(
@@ -1261,6 +1282,27 @@ class PendingWorkbookTests(unittest.TestCase):
         self.assertIn("Cédula Fiscal", documents)
         self.assertIn("Formato de Rehabilitación", documents)
         self.assertIn("Carta Cliente", documents)
+
+
+class ClassificationTests(unittest.TestCase):
+    def test_emission_classification(self):
+        from services.pendientes import _emission_branch, _classified_rows
+        for text in ("-vida", "VIDA", "vida", "Vida"):
+            self.assertEqual(_emission_branch({"Casificacion": text}), "Vida")
+        self.assertEqual(_emission_branch({"Casificacion": "MEDICALIFE"}), "GMM")
+        self.assertEqual(_emission_branch({"Producto": "MetaLife Retiro"}), "Vida")
+        self.assertEqual(_emission_branch({"Solicitud de": "Aplicación de pagos GMM"}), "GMM")
+        self.assertEqual(_emission_branch({"Producto": "Cotización RC"}), "")
+        self.assertEqual(_emission_branch({"Casificacion": "Vida"}, "GMM"), "GMM")
+        row = {"summary": {"Casificacion": "", "Producto": "MedicaLife"}}
+        self.assertEqual(_classified_rows([row])[0]["summary"]["Casificacion"], "GMM")
+        self.assertEqual(row["summary"]["Casificacion"], "")
+
+    def test_invalid_classification_cannot_be_saved(self):
+        source = PendingSource("emision-servicios", "Test", "TEST_ID", "file", "Base", 2)
+        original = workbook_bytes("Base", ["Póliza", "Casificacion", "16-jul"], [["123", "Vida", "Nota"]])
+        with self.assertRaisesRegex(ValueError, "Vida o GMM"):
+            update_pending_record(original, source, 2, {"Casificacion": "otro"})
 
 
 if __name__ == "__main__":

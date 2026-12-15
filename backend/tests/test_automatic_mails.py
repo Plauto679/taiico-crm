@@ -38,6 +38,8 @@ class AutomaticMailConfigurationTests(unittest.TestCase):
         self.assertEqual(
             set(items),
             {
+                "audit_individual",
+                "audit_consolidated",
                 "client_birthdays",
                 "pending_daily",
                 "pending_promotoria_abbondanza",

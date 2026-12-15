@@ -43,6 +43,18 @@ def normalize_emails(values: list[str] | tuple[str, ...]) -> list[str]:
     return result
 
 
+AUDIT_OWNER = 'alberto.alfaro@taiico.com'
+AUDIT_MODES = {'audit_individual', 'audit_consolidated'}
+
+
+def audit_automation(key, name, recipients):
+    return dict(id=key, name='Auditoría de expedientes · '+name, enabled=True,
+                description='Emisiones y Siniestros de Pendientes. Revisión, carpetas vacías y casos sin verificar. Se actualiza el corte antes del envío.',
+                cadence='weekly', day_of_week=0, day_of_month=None, hour=8, minute=0,
+                timezone=DEFAULT_TIMEZONE, sender=AUDIT_OWNER, recipient_mode='dynamic',
+                recipient_description=recipients, recipients=[], cc_recipients=[], audit=True)
+
+
 def default_automations() -> dict[str, dict]:
     pending_recipients = _emails_from_env(
         "PENDING_REPORT_AUTOMATION_RECIPIENTS",
@@ -94,6 +106,10 @@ def default_automations() -> dict[str, dict]:
             "recipients": [],
             "cc_recipients": [],
         },
+        "audit_individual": audit_automation("audit_individual", "Por responsable",
+            "Cada responsable recibe solo sus casos autorizados. Siniestros de MetLife para Dayana y de SURA para Gilberto."),
+        "audit_consolidated": audit_automation("audit_consolidated", "Consolidado",
+            AUDIT_OWNER+" · Todos los responsables, incluidos casos sin asignar."),
         "pending_daily": {
             "id": "pending_daily",
             "name": "Resumen diario de pendientes",
@@ -379,7 +395,7 @@ def all_automation_configs() -> list[dict]:
         if isinstance(stored, dict):
             for key in (
                 "enabled", "cadence", "hour", "minute", "timezone",
-                "day_of_week", "day_of_month", "sender", "recipients",
+                "day_of_week", "days_of_week", "day_of_month", "sender", "recipients",
                 "cc_recipients",
             ):
                 if key in stored:
@@ -417,6 +433,7 @@ class AutomaticMailUpdate(BaseModel):
     timezone: str = Field(min_length=1, max_length=100)
     day_of_week: int | None = Field(default=None, ge=0, le=6)
     day_of_month: int | None = Field(default=None, ge=1, le=31)
+    days_of_week: list[int] | None = Field(default=None, max_length=7)
     sender: str = Field(min_length=3, max_length=320)
     recipients: list[str] = Field(default_factory=list, max_length=100)
     cc_recipients: list[str] = Field(default_factory=list, max_length=100)
@@ -454,6 +471,19 @@ def save_automation_config(automation_id: str, payload: AutomaticMailUpdate) -> 
     defaults = default_automations()
     if automation_id not in defaults:
         raise KeyError(automation_id)
+    if automation_id in AUDIT_MODES:
+        if (payload.timezone != DEFAULT_TIMEZONE or payload.sender != AUDIT_OWNER
+                or payload.recipients or payload.cc_recipients):
+            raise ValueError('La zona horaria, el remitente y los destinatarios de auditoría están protegidos.')
+        if payload.cadence == 'weekly':
+            days = payload.days_of_week if payload.days_of_week is not None else [payload.day_of_week]
+            if not days or any(day not in range(7) for day in days):
+                raise ValueError('Selecciona al menos un día de la semana.')
+            payload = payload.model_copy(update={'days_of_week': sorted(set(days)), 'day_of_week': min(days), 'day_of_month': None})
+        else:
+            payload = payload.model_copy(update={'days_of_week': None, 'day_of_week': None})
+    elif payload.days_of_week is not None:
+        raise ValueError('Esta automatización admite un solo día semanal.')
     if payload.cadence == "weekly" and payload.day_of_week is None:
         raise ValueError("Selecciona un día de la semana")
     if payload.cadence == "monthly" and payload.day_of_month is None:
@@ -489,6 +519,8 @@ def schedule_matches(config: dict, now: datetime) -> bool:
         return False
     cadence = config["cadence"]
     if cadence == "weekly":
+        if config.get("audit") and config.get("days_of_week"):
+            return now.weekday() in config["days_of_week"]
         return now.weekday() == int(config["day_of_week"])
     if cadence == "monthly":
         return now.day == int(config["day_of_month"])

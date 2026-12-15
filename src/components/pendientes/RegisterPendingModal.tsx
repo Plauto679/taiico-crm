@@ -284,12 +284,19 @@ export function RegisterPendingModal({ source, onClose, onCreated, access }: Reg
                                     className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100 disabled:text-slate-400"
                                 />
                             </label>
-                            <SelectField
+                            {source === 'siniestros' ? <label className="block text-sm font-medium text-slate-700">
+                                Responsable por aseguradora
+                                <select className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2" value={responsable} onChange={e=>setResponsable(e.target.value)}>
+                                    <option value="">Detectar por póliza</option>
+                                    {access.admins.map(a=><option key={a.email} value={a.email}>{a.label}</option>)}
+                                </select>
+                                <span className="mt-1 block text-xs text-slate-500">Si la póliza está registrada, se usará su aseguradora. Si no, selecciona una opción.</span>
+                            </label> : <SelectField
                                 label="Responsable"
                                 value={responsable}
                                 onChange={setResponsable}
                                 options={(access.admins || []).map((admin) => admin.email)}
-                            />
+                            />}
                             <label className="block">
                                 <span className="text-sm font-medium text-slate-700">Recordatorio Futuro <span className="font-normal text-slate-400">(opcional)</span></span>
                                 <input type="date" value={recordatorioFuturo} onChange={(event) => setRecordatorioFuturo(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
@@ -307,7 +314,7 @@ export function RegisterPendingModal({ source, onClose, onCreated, access }: Reg
                                 <>
                                     <TextField label="Asegurado" value={insuredName} onChange={setInsuredName} required={false} />
                                     <TextField label="Póliza" value={poliza} onChange={setPoliza} required={false} />
-                                    <SelectField label="Casificación" value={casificacion} onChange={(value) => { setCasificacion(value as 'Vida' | 'GMM'); setSolicitudesDe(['']); }} options={['Vida', 'GMM']} />
+                                    <SelectField label="Clasificación" value={casificacion} onChange={(value) => { setCasificacion(value as 'Vida' | 'GMM'); setSolicitudesDe(['']); }} options={['Vida', 'GMM']} />
                                     <SelectField label="Tipo de Trámite" value={tipoTramite} onChange={setTipoTramite} options={['Emisión', 'Servicios']} />
                                     <div className="sm:col-span-2">
                                         <span className="text-sm font-medium text-slate-700">Solicitud de</span>

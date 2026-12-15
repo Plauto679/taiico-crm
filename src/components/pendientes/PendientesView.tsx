@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, Mail, Plus } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, Download, Mail, Plus } from 'lucide-react';
+import { auditLabels, type AuditStatus } from '@/lib/audit-status';
+import { pendingDate, pendingSortValue } from './pendingSort';
 import { DataTable } from '@/components/ui/DataTable';
 import { CommercialPendingData, PendingRow, PendingSourceData } from '@/lib/types/pendientes';
 import { exportToExcel } from '@/lib/utils/export';
@@ -9,6 +11,7 @@ import { getPendingSource } from '@/modules/pendientes/service';
 import { formatHistoryDate, PendingHistoryModal } from './PendingHistoryModal';
 import { RegisterPendingModal } from './RegisterPendingModal';
 import { PendingReportModal } from './PendingReportModal';
+import { AuditReport, auditLabel, forRow, Signal, useExpedientes } from './ExpedienteAudit';
 import { CommercialPendingPanel } from './CommercialPendingPanel';
 
 interface PendientesViewProps {
@@ -17,9 +20,11 @@ interface PendientesViewProps {
     commercial: CommercialPendingData;
     initialSource?: 'emision-servicios' | 'siniestros';
     initialMesaId?: string;
+    initialAudit?: AuditStatus;
+    initialOwner?: string;
 }
 
-export function PendientesView({ emisionServicios, siniestros, commercial, initialSource, initialMesaId }: PendientesViewProps) {
+export function PendientesView({ emisionServicios, siniestros, commercial, initialSource, initialMesaId, initialAudit, initialOwner }: PendientesViewProps) {
     const initialTab = initialSource || (!emisionServicios.load_error
         ? 'emision-servicios'
         : !siniestros.load_error
@@ -32,30 +37,63 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
     const [siniestrosData, setSiniestrosData] = useState(siniestros);
     const [showRegisterModal, setShowRegisterModal] = useState(false);
     const [showReportModal, setShowReportModal] = useState(false);
+    const filters = useState<Record<string, string[]>>({ Expediente: initialAudit ? [auditLabels[initialAudit]] : [], Responsable: initialOwner ? [initialOwner] : [] });
+    const [selectedFilters,setFilters] = filters;
+    const states = selectedFilters.Expediente;
+    const owners = selectedFilters.Responsable;
     const [visibleRows, setVisibleRows] = useState<PendingRow[]>(
-        initialTab === 'siniestros' ? siniestros.rows : emisionServicios.rows,
+        initialAudit || initialOwner ? [] : initialTab === 'siniestros' ? siniestros.rows : emisionServicios.rows,
     );
     const [notice, setNotice] = useState<string | null>(initialMesaId && !linkedRow ? 'El registro vinculado no está disponible en esta vista. Revisa tu alcance o recarga la base.' : null);
     const tabularSource = activeTab === 'commercial' ? 'emision-servicios' : activeTab;
     const activeData = tabularSource === 'emision-servicios' ? emisionData : siniestrosData;
+    const [reviewOnly, setReviewOnly] = useState(false);
+    const unclassified = useMemo(() => emisionData.rows.filter(row => row.summary.Casificacion === ''), [emisionData.rows]);
+    const reviewing = activeTab === 'emision-servicios' && reviewOnly && unclassified.length > 0;
     const canOperate = activeData.access.can_operate;
     const canOperateCommercial = emisionData.access.can_operate || siniestrosData.access.can_operate;
     const inconsistencyCount = (
         emisionData.inconsistencies.length + siniestrosData.inconsistencies.length
     );
 
+    const [showAudit,setShowAudit] = useState(false);
+    const audit = useExpedientes(activeData.rows,tabularSource);
+    const waitingForAudit = !!(states?.length || owners?.length) && !audit.data;
+    useEffect(() => {
+        const url = new URL(window.location.href);
+        if (!url.searchParams.has('audit') && !url.searchParams.has('responsable')) return;
+        if (owners?.length === 1) url.searchParams.set('responsable',owners[0]);
+        else url.searchParams.delete('responsable');
+        const selected = states?.length === 1 && Object.entries(auditLabels).find(([,label]) => label === states[0]);
+        if (selected) url.searchParams.set('audit',selected[0]);
+        else url.searchParams.delete('audit');
+        if (activeTab === 'commercial') url.searchParams.delete('source');
+        else url.searchParams.set('source',activeTab);
+        if (url.href !== window.location.href) window.history.replaceState(null,'',url);
+    },[states,owners,activeTab]);
     const columns = useMemo(() => [
+        {
+            header: 'Expediente',
+            sortValue: (row: PendingRow) => auditLabel(forRow(audit.data,row)),
+            accessorKey: (row: PendingRow) => auditLabel(forRow(audit.data,row)),
+            cell: (row: PendingRow) => <Signal item={forRow(audit.data,row)} />,
+        },
         ...activeData.core_headers.map((header) => ({
-            header,
+            header: header === 'Casificacion' ? 'Clasificación' : header,
+            sortValue: (row: PendingRow) => pendingSortValue(header, row.summary[header]),
+            omitEmptyFilter: header === 'Casificacion',
+            filterValue: header === 'Casificacion' ? (row: PendingRow) => row.summary[header] || '' : header === 'Responsable' ? (row: PendingRow) =>
+                forRow(audit.data,row)?.owner || row.summary[header]?.trim().toLowerCase() || 'sin asignar' : undefined,
             accessorKey: (row: PendingRow) => formatSummaryValue(header, row.summary[header]) || '—',
         })),
         {
             header: 'Última actualización',
+            sortValue: (row: PendingRow) => pendingDate(row.latest_update.date),
             accessorKey: (row: PendingRow) => row.latest_update.update
                 ? `(${formatHistoryDate(row.latest_update.date)}) ${row.latest_update.update}`
                 : '—',
         },
-    ], [activeData]);
+    ], [activeData,audit.data]);
 
     useEffect(() => {
         if (!notice) return;
@@ -68,6 +106,9 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
     }, []);
 
     const selectTab = (tab: 'emision-servicios' | 'siniestros') => {
+        if (activeTab === tab) return;
+        setFilters({});
+        setReviewOnly(false);
         setActiveTab(tab);
         setVisibleRows(tab === 'emision-servicios' ? emisionData.rows : siniestrosData.rows);
     };
@@ -75,8 +116,9 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
     const downloadExcel = () => {
         const rows = visibleRows.map((row) => ({
             ...Object.fromEntries(
-                activeData.core_headers.map((header) => [header, formatSummaryValue(header, row.summary[header])]),
+                activeData.core_headers.map((header) => [header === 'Casificacion' ? 'Clasificación' : header, formatSummaryValue(header, row.summary[header])]),
             ),
+            'Integración':auditLabel(forRow(audit.data,row)),
             'Link al expediente': row.folder_url || '',
             'Última actualización': row.latest_update.update
                 ? `(${formatHistoryDate(row.latest_update.date)}) ${row.latest_update.update}`
@@ -115,7 +157,6 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
         const refreshed = await getPendingSource(tabularSource);
         if (tabularSource === 'emision-servicios') setEmisionData(refreshed);
         else setSiniestrosData(refreshed);
-        setVisibleRows(refreshed.rows);
         setSelectedRow(null);
         setNotice('Pendiente eliminado correctamente. El expediente de Drive se conservó.');
     };
@@ -130,7 +171,7 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
                     </div>
                 )}
                 <div className="flex flex-none flex-wrap items-center justify-between gap-4 border-b border-gray-300">
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                         <button
                             type="button"
                             onClick={() => selectTab('emision-servicios')}
@@ -147,16 +188,40 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
                         </button>
                         <button
                             type="button"
-                            onClick={() => { setActiveTab('commercial'); setSelectedRow(null); setShowRegisterModal(false); }}
+                            onClick={() => { setFilters({}); setActiveTab('commercial'); setSelectedRow(null); setShowRegisterModal(false); }}
                             className={`border-b-2 px-4 py-3 text-sm font-semibold ${activeTab === 'commercial' ? 'border-white text-white' : 'border-transparent text-blue-100 hover:text-white'}`}
                         >
                             Comerciales
                         </button>
                     </div>
-                    <div className="flex items-center gap-3">
-                        <p className="text-sm text-blue-100">{activeTab === 'commercial' ? commercial.rows.length : activeData.rows.length} registros</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm text-blue-100">{waitingForAudit ? '—' : activeTab === 'commercial' ? commercial.rows.length : visibleRows.length} registros</p>
+                        {activeTab === 'emision-servicios' && unclassified.length > 0 && (
+                            <button type="button" aria-pressed={reviewing}
+                                className="rounded-full bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-200"
+                                onClick={() => {
+                                    setFilters(current => ({ ...current, 'Clasificación': [] }));
+                                    setReviewOnly(!reviewing);
+                                }}>
+                                {reviewing ? 'Mostrar todos los ramos ×' : unclassified.length + ' sin clasificar'}
+                            </button>
+                        )}
+                        {!!owners?.length && <button type="button" aria-label="Quitar filtro de responsable"
+                            onClick={()=>setFilters(current=>({...current,Responsable:[]}))}
+                            className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-blue-100">
+                            <span className="truncate">{owners.join(', ')}</span><span aria-hidden="true">×</span>
+                        </button>}
+                        {!!states?.length && <button type="button" aria-label="Quitar filtro de expediente"
+                            onClick={()=>setFilters(current=>({...current,Expediente:[]}))}
+                            className="inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-blue-100">
+                            {states.join(', ')} <span aria-hidden="true">×</span>
+                        </button>}
                         {activeTab !== 'commercial' && !activeData.load_error && <>
-                        <button type="button" onClick={downloadExcel} className="inline-flex items-center gap-2 rounded-lg border border-white/60 px-3 py-2 text-sm font-semibold text-white hover:bg-white/10">
+                        {activeData.access.role==='admin' &&
+                            <button type="button" onClick={()=>setShowAudit(true)} className="inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm font-semibold text-blue-800">
+                                <Bot size={17}/> Auditor de expedientes {audit.error && <AlertTriangle size={15}/>}
+                            </button>}
+                        <button type="button" disabled={waitingForAudit || !visibleRows.length} onClick={downloadExcel} className="inline-flex items-center gap-2 rounded-lg border border-white/60 px-3 py-2 text-sm font-semibold text-white hover:bg-white/10">
                             <Download className="h-4 w-4" /> Descargar Excel
                         </button>
                         {canOperate && <>
@@ -183,7 +248,11 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
                     </div>
                 ) : (
                     <div className="min-h-0 min-w-0 flex-1 overflow-hidden rounded-lg bg-white shadow">
-                        <DataTable key={activeTab} data={activeData.rows} columns={columns} filterMode="multi-select" contextualFilterOptions onRowClick={setSelectedRow} onProcessedDataChange={handleProcessedDataChange} className="h-full max-w-full overflow-auto border-0 shadow-none" />
+                        {waitingForAudit ? (
+                            <div role="status" className="p-6 text-center text-sm text-slate-700">
+                                {audit.error ? <>No se pudo consultar la auditoría. <button onClick={audit.refresh} className="font-semibold text-blue-700 underline">Reintentar</button></> : 'Consultando expedientes…'}
+                            </div>
+                        ) : <DataTable multiFilterState={filters} key={activeTab} data={reviewing ? unclassified : activeData.rows} columns={columns} filterMode="multi-select" contextualFilterOptions onRowClick={setSelectedRow} onProcessedDataChange={handleProcessedDataChange} className="h-full max-w-full overflow-auto border-0 shadow-none" />}
                     </div>
                 )}
                 {activeTab !== 'commercial' && !activeData.load_error && <p className="flex-none text-sm text-blue-100">
@@ -197,7 +266,13 @@ export function PendientesView({ emisionServicios, siniestros, commercial, initi
                     {notice}
                 </div>
             )}
-            {selectedRow && <PendingHistoryModal key={`${tabularSource}:${selectedRow.id}`} row={selectedRow} source={tabularSource} access={activeData.access} onUpdated={handleUpdated} onDeleted={handleDeleted} onClose={() => setSelectedRow(null)} />}
+            {showAudit && <AuditReport {...audit} canRun={activeData.access.central_admin && activeData.access.can_operate}
+                close={()=>setShowAudit(false)} open={entry=>{
+                    const target=activeData.rows.find(r=>r.source_row===entry.row && (r.folder_id || null)===entry.folder);
+                    if (target) {setShowAudit(false);setSelectedRow(target);}
+                    else setNotice('El registro cambió. Actualiza Pendientes.');
+                }}/>}
+            {selectedRow && <PendingHistoryModal audit={forRow(audit.data,selectedRow)} key={`${tabularSource}:${selectedRow.id}`} row={selectedRow} source={tabularSource} access={activeData.access} onUpdated={handleUpdated} onDeleted={handleDeleted} onClose={() => setSelectedRow(null)} />}
             {showRegisterModal && (
                 <RegisterPendingModal
                     source={tabularSource}

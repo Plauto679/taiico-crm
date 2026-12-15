@@ -5,6 +5,7 @@ import { Check, CheckCircle2, ChevronDown, ExternalLink, File, FolderOpen, Loade
 
 import { PendingAccess, PendingDocument, PendingDocumentsResponse, PendingRow } from '@/lib/types/pendientes';
 import { createPendingFolder, createPendingFollowUp, deletePendingRecord, getPendingDocuments, updatePendingRecord, uploadPendingDocument } from '@/modules/pendientes/service';
+import { Evidence, type Audit } from './ExpedienteAudit';
 import { PendingPaymentsTab } from './PendingPaymentsTab';
 import { agentsForPromotoria, PendingAgentSelect } from './PendingAgentSelect';
 
@@ -30,6 +31,7 @@ const SINIESTROS_STATUS_OPTIONS = [
 ] as const;
 
 interface PendingHistoryModalProps {
+    audit?: Audit;
     row: PendingRow | null;
     source: PendingSourceKey;
     onUpdated: (row: PendingRow) => void;
@@ -38,7 +40,7 @@ interface PendingHistoryModalProps {
     access: PendingAccess;
 }
 
-export function PendingHistoryModal({ row, source, onUpdated, onDeleted, onClose, access }: PendingHistoryModalProps) {
+export function PendingHistoryModal({ audit, row, source, onUpdated, onDeleted, onClose, access }: PendingHistoryModalProps) {
     const canOperate = access.can_operate;
     const [tab, setTab] = useState<DetailTab>('detalle');
     const [documents, setDocuments] = useState<PendingDocumentsResponse | null>(null);
@@ -265,6 +267,7 @@ export function PendingHistoryModal({ row, source, onUpdated, onDeleted, onClose
                                 {folderUrl && <a href={folderUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-blue-600 hover:bg-slate-50">Abrir carpeta <ExternalLink className="h-4 w-4" /></a>}
                             </div>
 
+                            {audit && <Evidence item={audit}/>}
                             {documents?.folder_missing && !row.summary.RFC ? (
                                 <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
                                     Este pendiente todavía no tiene RFC. Agrégalo en “Detalle e historial” para crear automáticamente su carpeta.
@@ -281,7 +284,7 @@ export function PendingHistoryModal({ row, source, onUpdated, onDeleted, onClose
                                 <>
                                     {documents.required_documents.length > 0 ? (
                                         <div className="mt-5 space-y-2">
-                                            <div className="flex items-center justify-between"><h4 className="font-semibold text-slate-900">Documentos requeridos</h4><span className="text-sm text-slate-500">{completedRequirements.size} de {documents.required_documents.length}</span></div>
+                                            <div className="flex items-center justify-between"><h4 className="font-semibold text-slate-900">{audit ? 'Categorías de carga · coincidencias por nombre' : 'Documentos requeridos'}</h4><span className="text-sm text-slate-500">{completedRequirements.size} de {documents.required_documents.length}</span></div>
                                             {documents.required_documents.map((requirement) => {
                                                 const complete = completedRequirements.has(requirement);
                                                 return (
@@ -369,8 +372,15 @@ function DetailTabContent({
                         const normalizedLabel = normalizeFieldLabel(label);
                         return (
                             <label key={label} className="block">
-                                <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">{label}</span>
-                                {normalizedLabel === 'promotoria' ? (
+                                <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">{normalizedLabel === 'casificacion' ? 'Clasificación' : label}</span>
+                                {normalizedLabel === 'casificacion' ? (
+                                    <select disabled={!canOperate} value={value} onChange={event => onChange(label, event.target.value)}
+                                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-gray-900 disabled:bg-slate-100">
+                                        <option value="" disabled>Seleccionar ramo</option>
+                                        <option value="GMM">GMM</option>
+                                        <option value="Vida">Vida</option>
+                                    </select>
+                                ) : normalizedLabel === 'promotoria' ? (
                                     <select
                                         required
                                         disabled={!canOperate || access.promotorias.length === 1}
