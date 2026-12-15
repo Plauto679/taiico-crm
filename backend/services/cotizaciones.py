@@ -1146,7 +1146,7 @@ def list_quotes() -> list[dict[str, str]]:
     ).value
 
 
-def create_quote(payload: QuoteCreate, profile: AccessProfile) -> dict[str, str]:
+def create_quote(payload: QuoteCreate, profile: AccessProfile, *, contact_key: str | None = None) -> dict[str, str]:
     agent = assigned_agent(profile, payload.agent_rfc, payload.agent_promotoria)
     db = SessionLocal()
     try:
@@ -1164,7 +1164,7 @@ def create_quote(payload: QuoteCreate, profile: AccessProfile) -> dict[str, str]
     finally:
         db.close()
 
-    quote_id = f"COT-{datetime.now(timezone.utc):%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
+    quote_id = contact_key or f"COT-{datetime.now(timezone.utc):%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
     values = {
         "ID": quote_id,
         "Agente": agent["name"],
@@ -1182,13 +1182,22 @@ def create_quote(payload: QuoteCreate, profile: AccessProfile) -> dict[str, str]
     with _workbook_lock:
         workbook = _load_workbook()
         sheet, headers = _sheet_and_headers(workbook)
-        row_number = sheet.max_row + 1
-        for header, value in values.items():
-            sheet.cell(row=row_number, column=headers[header], value=value)
-        output = io.BytesIO()
-        workbook.save(output)
-        _upload_workbook(output.getvalue())
-        created = _serialize_row(sheet, headers, row_number)
+        matching = [i for i in range(2, sheet.max_row + 1)
+                    if sheet.cell(row=i, column=headers["ID"]).value == contact_key] if contact_key else []
+        if matching:
+            created = _serialize_row(sheet, headers, matching[0])
+            if len(matching) != 1 or (created['rfc'], created['cliente'], created['ramo'], created['producto'],
+                                       created['clave_agente'], created['promotoria']) != (
+                    rfc, name, payload.ramo, payload.producto, agent['key'], agent['promotoria']):
+                raise ValueError('Conflicto de cotización por contacto.')
+        else:
+            row_number = sheet.max_row + 1
+            for header, value in values.items():
+                sheet.cell(row=row_number, column=headers[header], value=value)
+            output = io.BytesIO()
+            workbook.save(output)
+            _upload_workbook(output.getvalue())
+            created = _serialize_row(sheet, headers, row_number)
         from services.gestion_comercial import ensure_opportunity_for_quote
 
         created["opportunity_id"] = ensure_opportunity_for_quote(

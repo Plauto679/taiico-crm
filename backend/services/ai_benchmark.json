@@ -1,0 +1,32 @@
+{
+  "gpt-6-luna": {
+    "n": 200,
+    "correct": 200,
+    "valid": 200,
+    "tp": 150,
+    "fp": 0,
+    "fn": 0,
+    "input_tokens": 120680,
+    "output_tokens": 11859,
+    "usd": 0.0179975,
+    "precision": 1.0,
+    "recall": 1.0,
+    "p50_ms": 3809,
+    "p95_ms": 10645
+  },
+  "gpt-5.4-mini": {
+    "n": 200,
+    "correct": 191,
+    "valid": 200,
+    "tp": 144,
+    "fp": 3,
+    "fn": 6,
+    "input_tokens": 120680,
+    "output_tokens": 12430,
+    "usd": 0.146445,
+    "precision": 0.9795918367346939,
+    "recall": 0.96,
+    "p50_ms": 1192,
+    "p95_ms": 2369
+  }
+}

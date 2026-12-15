@@ -18,10 +18,12 @@ interface CobranzaViewProps {
     insurer?: string;
     initialStart?: string;
     initialEnd?: string;
+    initialPolicy?: string;
+    initialBranch?: 'GMM'|'VIDA';
 }
 
-export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarcoData = [], insurer = 'Metlife', initialStart = '', initialEnd = '' }: CobranzaViewProps) {
-    const [activeTab, setActiveTab] = useState<'VIDA' | 'GMM'>('VIDA');
+export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarcoData = [], insurer = 'Metlife', initialStart = '', initialEnd = '', initialPolicy, initialBranch='VIDA' }: CobranzaViewProps) {
+    const [activeTab, setActiveTab] = useState<'VIDA' | 'GMM'>(initialBranch);
 
     const [filter, setFilter] = useState<CollectionFilter>(initialStart || initialEnd ? 'range' : 'all');
     const [start, setStart] = useState(initialStart);
@@ -34,7 +36,11 @@ export function CobranzaView({ vidaData = [], gmmData = [], suraData = [], aarco
     const context: CollectionFollowUpContext = { insurer, branch };
     const contextKey = `${insurer}:${branch}`;
     const [summaryState, setSummaryState] = useState<{ key: string; data: Record<string, CollectionFollowUpSummary>; error?: string; observations?: Record<string, CollectionObservations> }>({ key: '', data: {} });
-    const [selected, setSelected] = useState<{ policy: string; client: string; key: string } | null>(null);
+    const [selected, setSelected] = useState<{ policy: string; client: string; key: string } | null>(() => {
+        if (!initialPolicy || insurer !== 'Metlife') return null;
+        const match = (initialBranch === 'GMM' ? gmmData : vidaData).find(r=>r['# de Póliza'].trim()===initialPolicy);
+        return match ? {policy: initialPolicy, client: match.Contratante || '', key:contextKey} : null;
+    });
     const [attempt, setAttempt] = useState(0);
     const summaries = summaryState.key === contextKey ? summaryState.data : {};
     const policyObservations = summaryState.key === contextKey ? summaryState.observations || {} : {};

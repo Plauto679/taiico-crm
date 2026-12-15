@@ -99,7 +99,7 @@ function Metric({ icon: Icon, label, value }: { icon: typeof Target; label: stri
 
 function OpportunityCard({ opportunity, moving }: { opportunity: CommercialOpportunity; moving: boolean }) {
   const nextTask = opportunity.tasks.find((task) => task.status !== 'completed');
-  return <article draggable={!moving} onDragStart={(event) => event.dataTransfer.setData('text/opportunity-id', opportunity.id)} className={`cursor-grab rounded-xl border bg-white p-4 shadow-sm transition hover:border-blue-300 hover:shadow ${moving ? 'opacity-50' : ''}`}>
+  return <article id={'opportunity-'+opportunity.id} draggable={!moving} onDragStart={(event) => event.dataTransfer.setData('text/opportunity-id', opportunity.id)} className={`cursor-grab target:ring-2 target:ring-blue-600 rounded-xl border bg-white p-4 shadow-sm transition hover:border-blue-300 hover:shadow ${moving ? 'opacity-50' : ''}`}>
     <div className="flex items-start justify-between gap-2"><h3 className="font-bold leading-tight text-slate-900">{opportunity.client_name}</h3><span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${opportunity.priority === 'high' ? 'bg-red-100 text-red-700' : opportunity.priority === 'medium' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>{priorityLabel[opportunity.priority]}</span></div>
     <p className="mt-1 text-sm text-slate-600">{opportunity.product_name}</p>
     <div className="mt-3 grid grid-cols-2 gap-2 text-xs"><div><p className="text-slate-400">Prima potencial</p><p className="font-bold text-slate-800">{money.format(opportunity.potential_premium)}</p></div><div><p className="text-slate-400">Venta esperada</p><p className="font-bold text-blue-700">{money.format(opportunity.expected_value)}</p></div></div>

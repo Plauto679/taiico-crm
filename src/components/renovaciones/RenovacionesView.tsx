@@ -20,11 +20,12 @@ interface RenovacionesViewProps {
     allowedInsurers: string[];
     initialTab?: 'VIDA' | 'GMM';
     initialRamo?: string;
+    initialSearch?: string;
     initialStartDate: string;
     initialEndDate: string;
 }
 
-export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRenewals = [], aarcoRenewals = [], promotoriaSuraRenewals = [], insurer, allowedInsurers, initialTab = 'VIDA', initialRamo = '', initialStartDate, initialEndDate }: RenovacionesViewProps) {
+export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRenewals = [], aarcoRenewals = [], promotoriaSuraRenewals = [], insurer, allowedInsurers, initialTab = 'VIDA', initialRamo = '', initialSearch = '', initialStartDate, initialEndDate }: RenovacionesViewProps) {
 
     const isSura = insurer === 'SURA';
     const router = useRouter();
@@ -41,7 +42,7 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
     const [isLoading, setIsLoading] = useState(false);
     const [loadError, setLoadError] = useState('');
     const [controlsOpen, setControlsOpen] = useState(false);
-    const [search, setSearch] = useState('');
+    const [search, setSearch] = useState(initialSearch);
     const [ramo, setRamo] = useState(initialRamo);
     const ramoValue = (value: unknown) => String(value || 'Sin ramo').trim().toUpperCase();
     const ramoOptions = useMemo(() => Array.from(new Set((isSura ? suraData : aarcoData).map(row => ramoValue(row.RAMO)))).sort(), [aarcoData, suraData, isSura]);

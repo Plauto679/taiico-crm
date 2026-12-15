@@ -1980,6 +1980,15 @@ async def send_renewal_email_endpoint(
         # Send Email
         recipients = renewal_email_recipients(recipient_email)
         renewal_settings = manual_renewal_smtp_settings(username)
+        if os.getenv("RENEWAL_EMAIL_INTERNAL_ONLY", "true").lower() not in {"1", "true", "yes"}:
+            from hashlib import sha256
+            from uuid import uuid4
+            from datetime import timezone
+            from services.contact_history import record_renewal
+            # Stage only. A failed SMTP call exits without committing this transaction.
+            record_renewal(db, policy, profile, uuid4().hex, recipients, renewal_settings["sender"],
+                           subject, body, [a["name"] for a in attachments],
+                           datetime.now(timezone.utc).isoformat(), sha256(body.encode()).hexdigest())
         send_email_smtp(subject, body, recipients, attachments, settings=renewal_settings)
         
         # Update database status

@@ -453,7 +453,7 @@ export function CotizacionesView({ initialQuotes, products, insurer, agents, age
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {quotes.map((quote) => (
-                <tr key={quote.id} onClick={() => openEdit(quote)} className="cursor-pointer hover:bg-blue-50/40">
+                <tr key={quote.id} id={'quote-'+quote.id} onClick={() => openEdit(quote)} className="cursor-pointer hover:bg-blue-50/40 target:bg-blue-100">
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-slate-900">{quote.id}</td>
                   <td className="px-4 py-3">{quote.agente}</td>
                   <td className="whitespace-nowrap px-4 py-3">{quote.promotoria}</td>
@@ -597,7 +597,7 @@ export function CotizacionesView({ initialQuotes, products, insurer, agents, age
               </div>
               {!quotationPortalCredentialsConfigured && (
                 <div className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
-                  Faltan las credenciales específicas de cotización del portal de MetLife. Configura `METLIFE_QUOTATION_PORTAL_USERNAME` y `METLIFE_QUOTATION_PORTAL_PASSWORD` antes de ejecutar el navegador automático.
+                  La automatización de cotizaciones de MetLife no está disponible. Puedes administrar la cuenta en Portales.
                 </div>
               )}
               {startError && <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{startError}</p>}

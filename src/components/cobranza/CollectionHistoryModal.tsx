@@ -1,5 +1,7 @@
 'use client';
 
+import { HistoryLink } from '@/components/contacto/HistoryLink';
+
 import { COLLECTION_STATUSES } from '@/lib/collection-statuses';
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { CollectionWhatsAppComposer } from './CollectionWhatsAppComposer';
@@ -87,7 +89,7 @@ export function CollectionHistoryModal({ context, policy, client, onClose, onSav
     return (
         <dialog ref={dialog} aria-labelledby="collection-history-title" onCancel={event => { event.preventDefault(); if (!busy) onClose(); }} className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-xl bg-white p-0 text-slate-900 shadow-xl backdrop:bg-black/50">
             <div className="flex items-start justify-between border-b p-5">
-                <div><h2 id="collection-history-title" className="text-xl font-semibold">Bitácora de cobranza</h2><p className="mt-1 text-sm text-slate-600">{client || 'Cliente'} · Póliza {policy}</p><p className="text-xs text-slate-500">{insurer} {branch !== 'GENERAL' ? `· ${branch}` : ''} · Horario de Ciudad de México</p></div>
+                <div><h2 id="collection-history-title" className="text-xl font-semibold">Bitácora de cobranza</h2><p className="mt-1 text-sm text-slate-600">{client || 'Cliente'} · Póliza {policy}</p><p className="text-xs text-slate-500">{insurer} {branch !== 'GENERAL' ? `· ${branch}` : ''} · Horario de Ciudad de México</p>{insurer === 'Metlife' && <HistoryLink policy={policy}/>}</div>
                 <button type="button" disabled={busy} onClick={onClose} aria-label="Cerrar bitácora" className="rounded p-1 hover:bg-slate-100 disabled:opacity-50"><X size={22} /></button>
             </div>
             <div className="space-y-5 p-5">

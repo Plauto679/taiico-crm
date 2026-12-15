@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { HistoryLink } from '@/components/contacto/HistoryLink';
+
+import { useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { Cliente } from '@/lib/types/clientes';
 
@@ -12,28 +14,20 @@ interface EditClientModalProps {
     onDelete: (nombre: string) => Promise<void>;
 }
 
-export function EditClientModal({ isOpen, onClose, client, onSave, onDelete }: EditClientModalProps) {
-    const [nombre, setNombre] = useState('');
-    const [rfc, setRfc] = useState('');
-    const [correo, setCorreo] = useState('');
-    const [telefono, setTelefono] = useState('');
-    const [expedienteUrl, setExpedienteUrl] = useState('');
+export function EditClientModal(props: EditClientModalProps) {
+    if (!props.isOpen || !props.client) return null;
+    return <ClientForm key={props.client.id || props.client.nombre} {...props} client={props.client}/>;
+}
+
+function ClientForm({ onClose, client, onSave, onDelete }: EditClientModalProps & {client: Cliente}) {
+    const [nombre, setNombre] = useState(client.nombre || '');
+    const [rfc, setRfc] = useState(client.rfc || '');
+    const [correo, setCorreo] = useState(client.correo || '');
+    const [telefono, setTelefono] = useState(client.telefono || '');
+    const [expedienteUrl, setExpedienteUrl] = useState(client.expediente_url || '');
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
     const [generateExpediente, setGenerateExpediente] = useState(false);
-
-    useEffect(() => {
-        if (client) {
-            setNombre(client.nombre);
-            setRfc(client.rfc || '');
-            setCorreo(client.correo || '');
-            setTelefono(client.telefono || '');
-            setExpedienteUrl(client.expediente_url || '');
-            setGenerateExpediente(false);
-        }
-    }, [client]);
-
-    if (!isOpen || !client) return null;
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -82,6 +76,7 @@ export function EditClientModal({ isOpen, onClose, client, onSave, onDelete }: E
                     </button>
                 </div>
 
+                {client?.id && <HistoryLink clientId={client.id}/>}
                 <form onSubmit={handleSubmit} className="space-y-4">
                     <div>
                         <label htmlFor="edit-nombre" className="block text-sm font-medium text-gray-700">

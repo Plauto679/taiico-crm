@@ -1,0 +1,26 @@
+# Etapa 4 · Piloto de Gmail
+
+Desde Configuración de Mail → Gmail para Contacto con Clientes, los administrativos con acceso a Mail pueden consultar la guía. Solo alberto.alfaro@taiico.com con permiso de operación de Contacto y acceso a la cartera puede sincronizar, pausar o consultar los originales. La disponibilidad se valida en el servidor. Guardar una cuenta SMTP no habilita la sincronización.
+
+## Operación
+
+El piloto usa la clave de aplicación ya configurada para esa cuenta de Google. El proceso abre IMAP en modo lectura y usa BODY.PEEK. La clave también sirve para enviar. Pausar el proceso conserva los registros y los permisos de envío. Revocar la clave en Google afecta a todos los procesos que la usan. OAuth individual con permisos limitados sigue previsto para la ampliación.
+
+Se revisan los siete días anteriores al inicio y después los nuevos mensajes cada cinco minutos. Al reanudar se recuperan novedades desde el último lote completado. El histórico de un año queda separado. No hay borrado por antigüedad. La IA no procesa este origen durante la prueba.
+
+## Alcance y comprobación
+
+- La dirección principal registrada debe identificar a un solo cliente elegible. Se excluyen prospectos, terceros externos adicionales, listas y mensajes internos. Para cartera mixta se requiere una póliza directa inequívoca en el asunto.
+- Primero se revisan encabezados. Solo se descarga un mensaje elegible de hasta 25 MB. El original cifrado incluye los adjuntos. Resguardar el directorio privado .runtime/contact-gmail junto con la base y mantener la clave de cifrado por separado.
+- Gmail se deduplica por identificador y huella. La comparación con envíos previos del CRM usa remitente, destinatario, asunto, texto y una ventana de diez minutos. Podría confundir reenvíos idénticos o no reconocer cambios de formato.
+- Antes de ampliar, comprobar con un intercambio legítimo de cartera directa la aparición de entrada y salida, la descarga y la ausencia de duplicados tras sincronizar de nuevo. Probar también una copia de envío SMTP. No usar un prospecto para validar la importación.
+
+## Ampliación por cuenta y supervisión
+
+La configuración de un solo buzón descrita arriba es el punto de partida. La ampliación conserva la activación del piloto y mantiene todas las cuentas adicionales deshabilitadas por defecto.
+
+En Accesos, Dirección puede editar un administrativo de @taiico.com y elegir **Sincronización de correo con Contacto con Clientes → Permitir activación**. El permiso se registra por cuenta en el servidor del CRM con revisión, autor y fecha. Es independiente de la contraseña SMTP. Se requiere lectura de Configuración de Mail y Clientes, operación en Contacto y acceso a la cartera MetLife. El titular debe confirmar la lectura en Configuración de Mail. Revocar el permiso pausa el buzón y volver a otorgarlo requiere una nueva activación. Se conserva el historial.
+
+En Dashboards → Supervisión de Gmail se consultan el estado, la última sincronización correcta, el total de correos incorporados por cuenta y la incidencia actual. Una cuenta habilitada sin actualización durante más de 15 minutos se señala para revisión. El total es la suma por buzón. El panel consulta el CRM y no abre conexiones a Google. No incluye asuntos, contenidos, destinatarios ni credenciales. El acceso al panel se limita al titular del piloto con operación en Accesos y lectura en Dashboards.
+
+La sincronización se ejecuta en un solo proceso del servidor. Cada cuenta tiene su propio cursor, directorio y prefijo de originales. El titular de cada cuenta conserva acceso únicamente a sus propios correos autorizados. Antes de escalar a varios procesos se requiere coordinación entre procesos.

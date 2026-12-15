@@ -9,7 +9,7 @@ import smtplib
 import time
 import uuid
 import shutil
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -286,6 +286,9 @@ def send(token: str, payload: SendMail, profile: AccessProfile = Depends(access)
             if result['fingerprint'] != fingerprint:
                 raise HTTPException(409, 'Este borrador ya se envió. No se enviará otra versión.')
             if not result.get('status_saved'):
+                if result.get('accepted_at'):
+                    from services.contact_history import stage_renewal
+                    stage_renewal(db, policy, draft, payload, profile, result)
                 mark_draft_sent(db, policy, draft, profile, result['actual_recipients'])
                 result['status_saved'] = True
                 write_json(result_path, result)
@@ -335,10 +338,13 @@ def send(token: str, payload: SendMail, profile: AccessProfile = Depends(access)
         except Exception as exc:
             raise HTTPException(503, 'No se pudo confirmar la entrega. Revisa Enviados antes de preparar otro correo; no se reintentó automáticamente.') from exc
         result = {'message': 'Correo enviado', 'actual_recipients': to, 'cc_recipients': cc,
-                  'attachment_count': len(attachments), 'fingerprint': fingerprint}
+                  'attachment_count': len(attachments), 'fingerprint': fingerprint,
+                  'accepted_at': datetime.now(timezone.utc).isoformat()}
         # Persist SMTP acceptance before committing the renewal to prevent duplicate
         # delivery if a database failure or a lost HTTP response triggers a retry.
         write_json(result_path, result)
+        from services.contact_history import stage_renewal
+        stage_renewal(db, policy, draft, payload, profile, result)
         mark_draft_sent(db, policy, draft, profile, result['actual_recipients'])
         result['status_saved'] = True
         write_json(result_path, result)
