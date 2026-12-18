@@ -13,8 +13,9 @@ class ModuleCatalogTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         source = (root / "src/lib/module-catalog.ts").read_text()
         entries = re.findall(r"\['([^']+)', '[^']+', '([^']+)'", source)
-        self.assertEqual(len(entries), len(MODULES))
-        self.assertEqual({key for key, _ in entries}, set(MODULES))
+        expected = set(MODULES) | {"mesa_lector", "suplantacion", "inteligencia", "corporativo"}
+        self.assertEqual(len(entries), len(expected))
+        self.assertEqual({key for key, _ in entries}, expected)
         for key, href in entries:
             with self.subTest(module=key):
                 self.assertTrue((root / "src/app" / href.lstrip("/") / "page.tsx").exists())
@@ -27,6 +28,8 @@ class ModuleCatalogTests(unittest.TestCase):
                 with self.subTest(module=module, permission=permission):
                     user = profile("catalog@example.com", {module: permission})
                     expected = [] if permission == "ninguno" else [module]
+                    if module == "pendientes" and expected:
+                        expected.append("mesa_control")
                     self.assertEqual(allowed_widgets(user), expected)
                     self.assertEqual(selected_widgets(user, None), expected)
 

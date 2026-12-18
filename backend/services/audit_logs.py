@@ -77,7 +77,7 @@ async def capture_request(request: Request) -> tuple[str | None, dict[str, Any]]
         username = read_session_token(token)
     except HTTPException:
         return None, {}
-    if _module_for_path(request.url.path) == "portales":
+    if request.url.path.startswith("/seguimiento-corporativo") or _module_for_path(request.url.path) == "portales":
         return username, {}
     payload: dict[str, Any] = {}
     content_type = request.headers.get("content-type", "")

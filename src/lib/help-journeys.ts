@@ -26,6 +26,12 @@ export const HELP_JOURNEYS: Record<ModuleId, JourneyStep[]> = {
     step('Revisa las reglas', 'Compara los campos configurados para cada formato.', control('Reglas')),
     step('Prueba los cambios', 'Ejecuta una simulación antes de publicar.', control('Pruebas')),
   ],
+  corporativo: [
+    step('Elige el ejercicio', 'Usa las flechas para cambiar de año.', css('button[aria-label="Ejercicio siguiente"]')),
+    step('Prepara la asamblea', 'Abre el formulario para revisar la agenda sugerida.', control('Registrar asamblea'), 'click'),
+    step('Asigna un compromiso', 'Cada acuerdo lleva responsable y vencimiento.', control('Añadir acuerdo')),
+    save('Guardar reunión'),
+  ],
   activos: [
     search(),
     step('Consulta la disponibilidad', 'Filtra por estado para ver qué equipos están disponibles o en uso.', css('#asset-status')),

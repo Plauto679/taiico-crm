@@ -65,4 +65,4 @@ def test_sura_declined_blocks_delivery(sessions):
         db.add(SuraRenewalStatus(policy_id=policy['id'],start_date=policy['start_date'],end_date=policy['end_date'],status=STATUS,updated_by='test'))
         db.flush()
         with pytest.raises(ValueError,match='Cliente no tomará'):
-            delivery_eligibility(db,SimpleNamespace(id=policy['id'],summary={**policy,'statuses':['Documentación de renovación recibida']},evidence={'sha256':'test','renewal_confirmation':{'kind':'renewal','sha256':'test','source':'test'}}))
+            delivery_eligibility(db,SimpleNamespace(id=policy['id'],summary={**policy,'agent_codes':['007531'],'statuses':['Documentación de renovación recibida']},evidence={'sha256':'test','renewal_confirmation':{'kind':'renewal','sha256':'test','source':'test'}}))

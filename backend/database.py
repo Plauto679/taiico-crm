@@ -120,6 +120,14 @@ class HomeWidgetPreference(Base):
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow, nullable=False)
 
 
+class CorporateMeeting(Base):
+    __tablename__ = "corporate_meetings"
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    data = Column(JSON, nullable=False)
+    version = Column(Integer, nullable=False)
+    __mapper_args__ = {"version_id_col": version}
+
+
 class CompanyAsset(Base):
     __tablename__ = "company_assets"
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))

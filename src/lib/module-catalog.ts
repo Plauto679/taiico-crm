@@ -30,6 +30,7 @@ export const MODULE_CATALOG = [
   ['cotizaciones', 'Cotizaciones', '/cotizaciones', 'Prospectos, productos y seguimiento', FilePenLine],
   ['gestion_comercial', 'Gestión Comercial', '/gestion-comercial', 'Oportunidades y seguimiento', ChartNoAxesCombined],
   ['logs', 'Logs', '/logs', 'Auditoría de usuarios y cambios', ScrollText],
+  ['corporativo', 'Seguimiento corporativo', '/seguimiento-corporativo', 'Asambleas, consejos y acuerdos de Taiico', Landmark],
   ['activos', 'Activos', '/activos', 'Inventario, responsables y devoluciones', Package],
   ['rrhh', 'RRHH', '/rrhh', 'Colaboradores, contratos y vacaciones', ContactRound],
   ['redes_sociales', 'Redes sociales', '/redes-sociales', 'Campañas orgánicas, copys y artes', Megaphone],

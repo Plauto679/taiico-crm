@@ -4,7 +4,7 @@ import time
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Depends, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from services import activos, portales, impersonation
+from services import corporativo, activos, portales, impersonation
 from services import expediente_api
 from services import dashboards, polizas, cobranza, renovaciones, cumpleanos, cumpleanos_agentes, agentes, cartera, auth, clientes, ingestion, drive_sources, renewal_ingestion, renewal_agent_api, client_email_directory, whatsapp, pendientes, mail_configuration, automatic_mails, recluta, password_management, base_loads, accesos, cotizaciones, audit_logs, rrhh, campanas, finanzas, gestion_comercial, time_machine, prospectadores, cobranza_prospectadores, home_widgets
 from services.agent_scope import profile_allows_insurer
@@ -225,6 +225,7 @@ async def session(request: Request, profile=Depends(current_access_profile)):
         "aseguradoras": profile.aseguradoras,
         "allowed_insurers": [value for value in ("Metlife", "SURA", "AARCO_AXA", "Promotoria SURA") if profile_allows_insurer(profile, value)],
         "module_permissions": {**profile.module_permissions,
+                               "corporativo": "operacion" if corporativo.allowed(profile) and not getattr(request.state, "preview", None) else "ninguno",
                                "suplantacion": "lectura" if impersonation.allowed(profile) else "ninguno",
                                "mesa_lector": "operacion" if mesa_rules.allowed(profile) else "ninguno",
                                "inteligencia": "operacion" if ai_observation.permitted(profile) else "ninguno"},
@@ -302,6 +303,7 @@ app.include_router(whatsapp.router, dependencies=[Depends(require_module_access(
 app.include_router(expediente_api.router)
 app.include_router(pendientes.router, dependencies=[Depends(require_module_access("pendientes"))])
 app.include_router(portales.router)
+app.include_router(corporativo.router)
 app.include_router(activos.router)
 app.include_router(mail_configuration.router, dependencies=[Depends(require_module_access("configuracion_mail"))])
 app.include_router(automatic_mails.router, dependencies=[Depends(require_module_access("mails_automaticos"))])

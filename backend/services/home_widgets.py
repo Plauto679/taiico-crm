@@ -9,16 +9,17 @@ from database import AgentAction, HomeWidgetPreference, SessionLocal
 from services.auth import AccessProfile, MODULES
 from services.authorization import current_access_profile
 from services.mesa_access import mesa_visible
-from services import mesa_rules, impersonation
+from services import mesa_rules, impersonation, corporativo
 
 
 router = APIRouter(prefix="/home-widgets", tags=["home-widgets"])
-WIDGET_MODULES = tuple(module for module in MODULES if module != "inicio") + ("mesa_control", "mesa_lector", "suplantacion")
+WIDGET_MODULES = tuple(module for module in MODULES if module != "inicio") + ("mesa_control", "mesa_lector", "suplantacion", "corporativo")
 
 
 def allowed_widgets(profile: AccessProfile) -> list[str]:
     return [module for module in WIDGET_MODULES
-            if (impersonation.allowed(profile) if module == "suplantacion" else
+            if (corporativo.allowed(profile) if module == "corporativo" else
+                impersonation.allowed(profile) if module == "suplantacion" else
                 mesa_rules.allowed(profile) if module == "mesa_lector" else
                 mesa_visible(profile) if module == "mesa_control" else profile.can_read(module))]
 
