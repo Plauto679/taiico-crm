@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from services.vida_identity import find_vida_alias
 from services.auth import AccessProfile
 from services.authorization import current_access_profile
 from services.agent_scope import require_insurer_access
@@ -220,7 +221,7 @@ def create_provisional_policy(db, payload: dict, product_id: str) -> Policy:
     return policy
 
 
-def summarize_rows(db, parsed_rows) -> dict:
+def summarize_rows(db, parsed_rows, product_id=None) -> dict:
     matched = 0
     unmatched = 0
     invalid = 0
@@ -233,7 +234,7 @@ def summarize_rows(db, parsed_rows) -> dict:
             invalid += 1
             continue
         unique_renewals.add((str(policy_number), deadline.isoformat()))
-        if find_policy(db, policy_number):
+        if find_policy(db, policy_number) or (product_id == "prod_met_vida" and find_vida_alias(db, policy_number)):
             matched += 1
         else:
             unmatched += 1
@@ -279,6 +280,10 @@ def ingest_rows(db, source_document, parsed_rows, workbook_issues, parser_name, 
         confidence = Decimal("1.00") if policy else Decimal("0.00")
         match_basis = "policy_number_exact" if policy else "policy_number_not_found"
 
+        if policy is None and policy_number_conflict is None and product_id == "prod_met_vida":
+            policy = find_vida_alias(db, policy_number)
+            if policy:
+                reconciliation_status, confidence, match_basis = "matched", Decimal("1.00"), "verified_vida_alias"
         if not policy_number or not deadline:
             reconciliation_status = "failed"
             match_basis = "missing_policy_number_or_renewal_deadline"
@@ -459,7 +464,7 @@ def sync_local_canonical_renewals(
         if not source_document:
             raise ValueError("Canonical source must be registered before ingestion")
         parsed_rows, workbook_issues = parser(canonical_path)
-        summary = summarize_rows(db, parsed_rows)
+        summary = summarize_rows(db, parsed_rows, product_id)
         result = ingest_rows(
             db,
             source_document,
@@ -551,7 +556,7 @@ async def run_canonical_renewal_ingestion(request: CanonicalRenewalIngestionRequ
             temp_path = Path(temp_file.name)
         download_drive_file(build_drive_service(), file_id, temp_path)
         parsed_rows, workbook_issues = parser(temp_path)
-        summary = summarize_rows(db, parsed_rows)
+        summary = summarize_rows(db, parsed_rows, product_id)
         if request.dry_run:
             return {
                 "dry_run": True,

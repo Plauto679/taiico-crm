@@ -12,7 +12,7 @@ Abrir **Inteligencia Artificial** desde el menú. El piloto requiere administrac
 4. Registrar un contacto de prueba y pulsar Actualizar en Inteligencia Artificial. En Análisis revisar las evidencias numeradas y las sugerencias. Dejar la corrección vacía si el resultado fue correcto. Una corrección documenta el error y no entrena el modelo.
 5. Pausar para detener nuevos envíos de texto. Una consulta en curso puede terminar. Al reanudar se consideran los registros pendientes desde la primera activación según la fecha original. Si se desactiva el histórico no se envían nuevos lotes de ese grupo. Los resultados guardados permanecen disponibles mientras siga autorizado el expediente.
 
-La primera pantalla de Análisis muestra los 40 resultados más recientes con acceso vigente. Los campos de fecha son frases de la evidencia. No se asignan vencimientos, se cambian trámites ni se crean, cierran o envían tareas o mensajes. La propuesta de cierre se deja apagada inicialmente.
+La primera pantalla de Análisis muestra los 40 resultados más recientes con acceso vigente. Los campos de fecha son frases de la evidencia. En modo Observación no se asignan vencimientos, se cambian trámites ni se crean, cierran o envían tareas o mensajes. La propuesta de cierre se deja apagada inicialmente.
 
 ## Datos y ejecución
 
@@ -37,3 +37,23 @@ Tarifas de referencia en USD por millón de tokens de entrada y salida consultad
 ## Operación
 
 Migración Alembic 20261214_0030. Se ensayó actualización, reversión y nueva actualización en copia temporal. Respaldo previo en .runtime/contact-backups/before-0030.db. Para detener el procesamiento utilizar Pausar. No degradar la base si ya hay resultados que deban conservarse.
+
+
+## Automatización continua del piloto
+
+En **Inteligencia Artificial → Configuración** se puede pausar el proceso, ajustar el presupuesto y seleccionar qué tipos de pendientes se crean o actualizan. La activación de diciembre de 2026 usa GPT-5.4 mini con un límite estimado de 5 USD al mes y sin procesamiento histórico. Ninguna de estas opciones habilita envíos de WhatsApp.
+
+- En Gmail se considera el correo entrante con póliza de la cuenta activa de quien autorizó el análisis y, al detectar cierres, las respuestas elegibles de esa cuenta. Quedan fuera los demás buzones y las importaciones manuales.
+- En la línea de WhatsApp de prueba se pueden asignar al titular del piloto los textos nuevos con póliza identificada cuando coinciden el responsable de la línea y el administrador de IA. Sin asignación automática, el titular debe tomar el mensaje.
+- Para carteras mixtas se comprueba el asunto del correo o el texto de WhatsApp. Debe indicar una póliza directa de al menos cinco dígitos mediante una referencia como «Póliza 123456» o «GMM 123456». Se descartan referencias contradictorias, varios números largos o mensajes sin identificación suficiente. No se infiere la cartera con IA.
+- Los registros de CRM y Bitácora mantienen su alcance anterior. Solo las solicitudes entrantes nuevas y con responsable pueden generar pendientes. El histórico importado desde Excel no genera acciones.
+
+
+## Cierre automático por evidencia
+
+En Inteligencia Artificial → Configuración, activa **Identificar posibles cierres** y **Cerrar automáticamente solicitudes atendidas** en modo Acciones. Para detener solamente los cierres por IA, desmarca la segunda opción. Cada cierre deja una entrada en el historial y enlaces al contacto original y a la respuesta. En Pendientes → Atención a Clientes selecciona Resueltos y cancelados para revisar o reabrir un caso.
+
+- Se comprueban la cartera, el cliente, la póliza, el responsable, los permisos, la fecha posterior a la última gestión y que exista un único pendiente abierto de ese tipo. Si el caso cambia durante el análisis, no se cierra.
+- Una respuesta general requiere el mismo hilo de Gmail. Una entrega de póliza, factura o cotización requiere un correo enviado por el titular con un adjunto compatible y una respuesta que atienda la petición. Fuera del hilo, por ejemplo tras un WhatsApp, incluye el número de póliza en el asunto. Gmail debe identificar el mensaje como enviado. El sistema comprueba indicios locales de PDF con nombre descriptivo o XML de CFDI. No verifica el contenido completo ni la recepción por el destinatario. Los adjuntos no se envían a la IA.
+- Una devolución de llamada requiere registrar una llamada saliente con notas y resultado Atendida, Contestada, Llamada atendida o Contacto efectivo.
+- Los pendientes en espera del cliente, las cancelaciones, los importados sin evidencia, los pagos, los movimientos de póliza y los siniestros requieren intervención humana. La regla de renovaciones por SMTP permanece independiente. El cierre no envía comunicaciones ni modifica la póliza o la cotización.

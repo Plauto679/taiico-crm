@@ -75,11 +75,17 @@ def sync_policy_clients(db, policies, *, profile=None):
 
 
 def decorate_policy_clients(db, policies):
+    from database import SuraRenewalFolder
+    folders = {(f.policy_id, f.start_date, f.end_date, f.client_id): f.url
+               for f in db.query(SuraRenewalFolder).all()}
     links = {link.policy_id: link for link in db.query(SuraPolicyClient).options(joinedload(SuraPolicyClient.client)).all()}
     for policy in policies:
         link = links.get(policy['id'])
         client = link.client if link and not link.issue else None
         if client and client.status != 'inactive':
+            key = (policy['id'], policy['start_date'], policy['end_date'], client.id)
+            if not (policy.get('document_folder_url') or '').strip() and key in folders:
+                policy['document_folder_url'] = folders[key]
             policy.update(client_id=client.id, client_rfc=client.rfc, client_email=client.email, expediente_url=client.drive_folder_url)
         else:
             policy.update(client_id=None, client_rfc=None, client_email=None, expediente_url=None)

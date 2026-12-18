@@ -1,6 +1,6 @@
 # Etapa 4 · Piloto de Gmail
 
-Desde Configuración de Mail → Gmail para Contacto con Clientes, los administrativos con acceso a Mail pueden consultar la guía. Solo alberto.alfaro@taiico.com con permiso de operación de Contacto y acceso a la cartera puede sincronizar, pausar o consultar los originales. La disponibilidad se valida en el servidor. Guardar una cuenta SMTP no habilita la sincronización.
+Desde Configuración de Mail → Gmail para Contacto con Clientes, los administrativos con acceso a Mail pueden consultar la guía. Cada administrativo habilitado puede activar y pausar su propia lectura. Para consultar originales también necesita permiso de operación de Contacto y acceso a la cartera. La disponibilidad se valida en el servidor. Guardar una cuenta SMTP no habilita la sincronización.
 
 ## Operación
 
@@ -19,8 +19,17 @@ Se revisan los siete días anteriores al inicio y después los nuevos mensajes c
 
 La configuración de un solo buzón descrita arriba es el punto de partida. La ampliación conserva la activación del piloto y mantiene todas las cuentas adicionales deshabilitadas por defecto.
 
-En Accesos, Dirección puede editar un administrativo de @taiico.com y elegir **Sincronización de correo con Contacto con Clientes → Permitir activación**. El permiso se registra por cuenta en el servidor del CRM con revisión, autor y fecha. Es independiente de la contraseña SMTP. Se requiere lectura de Configuración de Mail y Clientes, operación en Contacto y acceso a la cartera MetLife. El titular debe confirmar la lectura en Configuración de Mail. Revocar el permiso pausa el buzón y volver a otorgarlo requiere una nueva activación. Se conserva el historial.
+En Accesos, Dirección puede editar un administrativo de @taiico.com y elegir **Sincronización de correo con Contacto con Clientes → Permitir activación**. El permiso se registra por cuenta en el servidor del CRM con revisión, autor y fecha. Es independiente de la contraseña SMTP. Se requiere lectura de Configuración de Mail y Clientes y acceso a la cartera MetLife. El permiso de sincronización permite autorizar y pausar el buzón propio. Consultar los correos y descargar originales sigue requiriendo operación en Contacto. El titular debe confirmar la lectura en Configuración de Mail. Revocar el permiso pausa el buzón y volver a otorgarlo requiere una nueva activación. Se conserva el historial.
 
 En Dashboards → Supervisión de Gmail se consultan el estado, la última sincronización correcta, el total de correos incorporados por cuenta y la incidencia actual. Una cuenta habilitada sin actualización durante más de 15 minutos se señala para revisión. El total es la suma por buzón. El panel consulta el CRM y no abre conexiones a Google. No incluye asuntos, contenidos, destinatarios ni credenciales. El acceso al panel se limita al titular del piloto con operación en Accesos y lectura en Dashboards.
 
-La sincronización se ejecuta en un solo proceso del servidor. Cada cuenta tiene su propio cursor, directorio y prefijo de originales. El titular de cada cuenta conserva acceso únicamente a sus propios correos autorizados. Antes de escalar a varios procesos se requiere coordinación entre procesos.
+La sincronización se ejecuta en un solo proceso del servidor. Cada cuenta tiene su propio cursor, directorio y prefijo de originales. Los correos de sincronización regular son privados del titular hasta que los incluya en una importación manual. Antes de escalar a varios procesos se requiere coordinación entre procesos.
+
+
+## Importación manual de Gmail
+
+En Configuración de Mail → Gmail para Contacto con Clientes, activa la lectura de tu buzón, elige de 1 a 12 meses y confirma el periodo antes de pulsar **Importar historial**. Se cuentan meses calendario hacia atrás desde el momento de la solicitud en Ciudad de México. Si el día no existe en el mes inicial, se toma el último día de ese mes. La fecha del historial corresponde al mensaje en Gmail.
+
+La confirmación comparte el contenido de los mensajes elegibles del periodo, incluidos los ya registrados, con administrativos habilitados para Gmail y con operación en Contacto y acceso al expediente. La descarga del original sigue limitada al titular autorizado. Revocar el permiso de sincronización del titular oculta sus mensajes compartidos y conserva los registros.
+
+El trabajo sigue al cerrar la página y conserva su propio avance por lotes. No modifica el cursor de sincronización regular. Pausar la lectura cancela la importación sin borrar los mensajes guardados. Tras reactivar la lectura, vuelve a elegir y confirmar el periodo para repetirla. El panel indica los correos revisados, nuevos, duplicados, excluidos y de más de 25 MB. El periodo elegido no fija una fecha de eliminación.

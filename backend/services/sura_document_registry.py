@@ -37,6 +37,10 @@ def with_documents(db, policies):
                 doc['warnings']=[*doc.get('warnings', []), 'Enviada anteriormente como renovación por error; emisión nueva confirmada.']
         # Cancellation is tied to this exact full policy, never to a client's other policies.
         result[record.id]={**result.get(record.id,{}),**doc}
+    return apply_statuses(db, result)
+
+
+def apply_statuses(db, result):
     for override in db.query(SuraRenewalStatus).all():
         policy = result.get(override.policy_id)
         if policy and (policy['start_date'], policy['end_date']) == (override.start_date, override.end_date):

@@ -6,7 +6,7 @@ from typing import List, Optional
 from urllib.parse import parse_qs, urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 
@@ -37,6 +37,7 @@ from services.client_registry_mirror import (
 )
 from services.client_identity_matching import build_identity_candidates
 from services.client_merge import merge_duplicate_client
+from services import renewal_whatsapp
 from services.client_folders import (
     build_client_folder_drive_service,
     client_folders_parent_id,
@@ -57,6 +58,7 @@ class ClientModel(BaseModel):
     rfc: Optional[str] = None
     correo: Optional[str] = None
     telefono: Optional[str] = None
+    whatsapp_renovaciones: Optional[StrictBool] = None
     estado_identidad: str = "prospect"
     expediente_id: Optional[str] = None
     expediente_url: Optional[str] = None
@@ -141,6 +143,7 @@ def _serialize_client(client: Client) -> ClientModel:
         rfc=client.rfc,
         correo=client.email,
         telefono=client.phone,
+        whatsapp_renovaciones=renewal_whatsapp.client_consent(client),
         estado_identidad=client.identity_status,
         expediente_id=client.drive_folder_id,
         expediente_url=client.drive_folder_url,
@@ -337,7 +340,15 @@ def update_client(
         db_client.full_name = name
         db_client.rfc = rfc
         db_client.email = _optional_text(req.client.correo)
+        old_phone = renewal_whatsapp.number(db_client.phone)
         db_client.phone = _optional_text(req.client.telefono)
+        if req.client.whatsapp_renovaciones is not None:
+            try:
+                renewal_whatsapp.set_consent(db_client, req.client.whatsapp_renovaciones, profile.username)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        elif old_phone != renewal_whatsapp.number(db_client.phone) or previous_rfc != rfc:
+            renewal_whatsapp.set_consent(db_client, False, profile.username)
         db_client.identity_status = "identified" if rfc else "prospect"
         if previous_rfc != rfc:
             db_client.drive_folder_id = None

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import smtplib
@@ -113,7 +114,7 @@ def load_draft(token, profile, db):
     return directory, data, policy
 
 
-def documents(link):
+def documents(link, expected_policy=None):
     """Only called with the saved policy document link, never an arbitrary request path."""
     if not link:
         return [], ''
@@ -125,7 +126,7 @@ def documents(link):
             raise UnsafeRenewalDocuments('El expediente excede el límite de adjuntos (25 MB / 100 archivos).')
         return [{'name': p.name, 'content': p.read_bytes()} for p in files], ''
     if renewal.drive_file_id_from_url(link):
-        return renewal.drive_folder_attachments(link), ''
+        return renewal.drive_folder_attachments(link, expected_policy=expected_policy), ''
     if link.startswith('https://'):
         return [], '\n\nLink al expediente: ' + link
     raise UnsafeRenewalDocuments('No se pudo abrir el expediente guardado. Revisa su enlace antes de preparar el correo.')
@@ -141,6 +142,32 @@ def prospector_contacts(db, policy_id, deadline):
     return [{'id': p.id, 'name': p.name, 'email': (p.email or '').strip()} for p in people]
 
 
+def draft_agent_contact(policy, branch, deadline, profile):
+    from services.agentes import renewal_agent_contact
+    if getattr(policy, 'sura_emission', False):
+        from services.sura_manual_renewals import agent_contact
+        return agent_contact(policy)
+    if renewal.format_date(policy.effective_end_date) != deadline:
+        raise HTTPException(409, 'La vigencia no coincide con la póliza registrada. Revisa la fecha antes de enviar.')
+    if policy.insurer_id == 'metlife' and branch in ('GMM', 'VIDA'):
+        if not policy.product or policy.product.branch.upper() != branch:
+            raise HTTPException(409, 'Cambió el ramo de la póliza. Actualiza la tabla.')
+        index = renewal.metlife_vida_agents() if branch == 'VIDA' else renewal.metlife_gmm_agents()
+        row = index.get((policy.policy_number.strip(), deadline), {})
+        if row.get('AGENT_CONFLICT'):
+            raise HTTPException(422, 'Hay varias claves de agente para la misma póliza y vigencia.')
+        return renewal_agent_contact('METLIFE', str(row.get('AGENTE') or ''), profile)
+    if policy.insurer_id in ('aarco', 'axa') and branch == 'ALL':
+        from services.aarco_base_loads import AARCO_PATHS, read_rows, as_date, text
+        _, rows = read_rows(AARCO_PATHS['RENOVACIONES'])
+        matches = [r for r in rows.values() if r['POLIZA'] == policy.policy_number
+                   and as_date(r['FIN VIGENCIA']).isoformat() == deadline]
+        if len(matches) != 1:
+            raise HTTPException(422, 'No se identificó una renovación única en AARCO & AXA.')
+        return renewal_agent_contact('AARCO_AXA', text(matches[0].get('AGENTE')), profile)
+    raise HTTPException(422, 'La póliza seleccionada no admite envío al agente.')
+
+
 @router.post('')
 def prepare(payload: PrepareMail, profile: AccessProfile = Depends(access)):
     with SessionLocal() as db:
@@ -153,15 +180,13 @@ def prepare(payload: PrepareMail, profile: AccessProfile = Depends(access)):
             matches = db.query(Policy).filter(Policy.policy_number == payload.policy_number.strip()).all()
             insurer = payload.insurer.strip().upper()
             insurer_ids = {'METLIFE': {'metlife'}, 'SURA': {'sura'}, 'PROMOTORIA SURA': {'sura'},
-                           'AARCO_AXA': {'aarco', 'axa'}, 'AARCO': {'aarco', 'axa'}}.get(insurer, set())
+                           'AARCO_AXA': {'aarco', 'axa'}, 'AARCO': {'aarco', 'axa'}, 'AXA': {'aarco', 'axa'}}.get(insurer, set())
             matches = [p for p in matches if p.insurer_id in insurer_ids]
             if len(matches) != 1:
                 raise HTTPException(404, 'No se encontró una póliza única para esta aseguradora.')
             policy = policy_for(db, matches[0].id, profile, payload.type)
         if policy.insurer_id == 'metlife' and (not policy.product or policy.product.branch.upper() != payload.type):
             raise HTTPException(422, 'El ramo no coincide con la póliza seleccionada.')
-        if payload.target == 'agent' and (policy.insurer_id != 'metlife' or payload.type != 'GMM'):
-            raise HTTPException(422, 'El envío al agente está disponible para MetLife GMM.')
         link = str(policy.document_link or '').strip().strip("'\"")
         requested_link = str(payload.expediente or '').strip().strip("'\"")
         if requested_link and requested_link != link:
@@ -176,16 +201,19 @@ def prepare(payload: PrepareMail, profile: AccessProfile = Depends(access)):
         agent_name = None
         prospectors = []
         prospector_id = None
+        contact = None
         if payload.target == 'agent':
-            index = renewal.metlife_gmm_agents()
-            row = index.get((policy.policy_number, deadline), index.get((policy.policy_number, ''), {}))
-            try:
-                contact = renewal.resolve_agent_contact(str(row.get('AGENTE') or ''))
-            except renewal.AgentContactResolutionError as exc:
-                raise HTTPException(422, str(exc)) from exc
+            contact = draft_agent_contact(policy, payload.type, deadline, profile)
             intended_email = contact['email']
-            agent_name = contact.get('name', 'Agente')
-            body = renewal.build_metlife_gmm_agent_email_body(agent_name, client_name, policy.client.email or '', policy.policy_number, deadline)
+            agent_name = ' · '.join(filter(None, [contact['name'], contact['code']]))
+            if policy.insurer_id == 'metlife' and payload.type == 'GMM':
+                body = renewal.build_metlife_gmm_agent_email_body(contact['name'], client_name, policy.client.email or '', policy.policy_number, deadline)
+            else:
+                label = {'sura': 'SURA', 'metlife': 'MetLife Vida'}.get(policy.insurer_id, 'AARCO & AXA')
+                body = (f"Buen día, {contact['name']}.\n\n"
+                        f"Comparto la información de renovación de la póliza {label} {policy.policy_number} "
+                        f"de {client_name}, con fin de vigencia el {deadline}.\n\n"
+                        "Quedamos atentos a cualquier duda.\n\nAtentamente,\nTaiico Life Advisors")
         elif payload.target == 'prospector':
             prospectors = draft_prospectors(db, policy, deadline)
             if not prospectors:
@@ -205,7 +233,7 @@ def prepare(payload: PrepareMail, profile: AccessProfile = Depends(access)):
         internal_only = os.getenv('RENEWAL_EMAIL_INTERNAL_ONLY', 'true').lower() in {'1','true','yes'}
         cc = renewal.renewal_agent_email_cc_recipients(to) if payload.target == 'agent' else renewal.renewal_email_cc_recipients(to)
         try:
-            items, link_text = documents(link)
+            items, link_text = documents(link, policy.policy_number if policy.insurer_id == 'metlife' else None)
             items = metlife_gmm_email_attachments(items) if policy.insurer_id == 'metlife' and payload.type == 'GMM' else customer_renewal_attachments(items)
         except (UnsafeRenewalDocuments, renewal.DriveAttachmentError) as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -231,8 +259,12 @@ def prepare(payload: PrepareMail, profile: AccessProfile = Depends(access)):
                   'to': to, 'cc': cc, 'subject': f'Renovación Metlife GMM - {client_name}' if policy.insurer_id == 'metlife' and payload.type == 'GMM' else f'Renovación {policy.policy_number} - {client_name}',
                   'body': body + link_text, 'attachments': attachments, 'internal_only': internal_only,
                   'expires_at': time.time() + TTL, 'end_date': deadline}
+        if contact and not contact['email'] and not internal_only:
+            from services.agentes import can_save_agent_email
+            result['save_agent_email'] = can_save_agent_email(profile, contact)
+            result['create_agent_on_send'] = result['save_agent_email'] and bool(contact.get('new'))
         write_json(directory / 'draft.json', {**result, 'username': profile.username, 'policy_id': policy.id, 'type': payload.type,
-            'sura_policy_id': payload.sura_policy_id, 'start_date': payload.start_date, 'client_id': policy.client.id})
+            'sura_policy_id': payload.sura_policy_id, 'agent_contact': contact, 'start_date': payload.start_date, 'client_id': policy.client.id})
         return result
 
 
@@ -275,6 +307,21 @@ def mark_draft_sent(db, policy, draft, profile, recipients):
     return mark_sent(db, policy, draft['target'], draft['end_date'])
 
 
+def save_agent_email_after_delivery(draft, result, profile, result_path):
+    if (not draft.get('save_agent_email') or draft['internal_only'] or not result.get('accepted_at')
+            or 'agent_email_saved' in result or len(result['actual_recipients']) != 1):
+        return
+    from services.agentes import save_missing_agent_email
+    try:
+        result['agent_email_saved'] = save_missing_agent_email(
+            profile, draft.get('agent_contact') or draft['sura_agent'], result['actual_recipients'][0])
+    except Exception:
+        # An accepted email must never be retried because Drive was unavailable.
+        logging.getLogger(__name__).exception('No se pudo guardar el correo del agente')
+        result['agent_email_saved'] = False
+    write_json(result_path, result)
+
+
 @router.post('/{token}/send')
 def send(token: str, payload: SendMail, profile: AccessProfile = Depends(access)):
     with SessionLocal() as db:
@@ -292,7 +339,12 @@ def send(token: str, payload: SendMail, profile: AccessProfile = Depends(access)
                 mark_draft_sent(db, policy, draft, profile, result['actual_recipients'])
                 result['status_saved'] = True
                 write_json(result_path, result)
+            save_agent_email_after_delivery(draft, result, profile, result_path)
             return result
+        if draft['target'] == 'agent':
+            expected = draft.get('agent_contact') or draft.get('sura_agent')
+            if not expected or draft_agent_contact(policy, draft['type'], draft['end_date'], profile) != expected:
+                raise HTTPException(409, 'El agente o su correo cambió. Vuelve a preparar el borrador.')
         if draft['target'] == 'prospector':
             selected = payload.prospector_id or draft.get('prospector_id')
             available_prospectors = {p['id'] for p in draft.get('prospector_options', [])}
@@ -348,4 +400,5 @@ def send(token: str, payload: SendMail, profile: AccessProfile = Depends(access)
         mark_draft_sent(db, policy, draft, profile, result['actual_recipients'])
         result['status_saved'] = True
         write_json(result_path, result)
+        save_agent_email_after_delivery(draft, result, profile, result_path)
         return result

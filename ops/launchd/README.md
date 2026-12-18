@@ -233,3 +233,38 @@ Previsualización sin envío: `.venv/bin/python backend/jobs/send_renewal_portfo
 ### Renovaciones SURA
 
 `com.taiico.crm.renewal-sura.plist` consulta cada cinco minutos. El job limita la corrida a las 07:00 de America/Mexico_City y una vez por fecha. Requiere credenciales, mapa de controles autenticados validado y `SURA_RENEWAL_ENABLED=true`. Sin esas condiciones no envía ni descarga. Puesta en marcha y recuperación: `docs/sura-renovador.md`.
+
+## Chrome dedicado de MetLife
+
+`com.taiico.crm.metlife-chrome` se ejecuta al iniciar sesión en macOS y cada
+30 segundos. Revisa el proceso y el puerto local del perfil de MetLife. Si
+Chrome está ausente y el perfil libre, lo abre en blanco. Si hay una
+verificación pendiente, abre el portal para que el operador pueda entrar.
+No recarga la pestaña para prolongar la sesión. No reinicia un navegador
+ocupado ni borra bloqueos del perfil.
+
+Durante una pausa por MFA, solo puede marcar una casilla visible y explícita
+para recordar el equipo en la pantalla oficial de código de MetLife. Si la
+opción no existe, no cambia nada. La validación es manual.
+
+Para revisar las últimas 24 horas desde la raíz del CRM, ejecuta
+`.venv/bin/python backend/jobs/watch_metlife_chrome.py --report`.
+El estado y el historial mensual están en `.runtime/metlife-session/`.
+Los tiempos corresponden a observaciones, no a la vigencia garantizada por MetLife.
+
+- `mac_reboot`, `chrome_missing` y `chrome_process_changed` permiten distinguir
+  reinicios de macOS y cambios del proceso.
+- `portal_tab` solo confirma que hay una pestaña. `session_reused` confirma que
+  el agente encontró el buscador en la sesión existente.
+- `expired_page` indica una página caducada. `portal_not_ready` puede ser un
+  problema de carga y no basta para confirmar caducidad.
+- `mfa_requested` indica que el agente recibió un desafío. `verification_selection`
+  solo señala una pestaña del selector, que puede ser anterior.
+- `trust_option_checked` confirma el estado de la casilla, no que MetLife vaya
+  a recordar el equipo. `access_confirmed_after_mfa` confirma la reanudación.
+- `profile_or_port_busy` significa que el supervisor evitó abrir otra instancia.
+
+Para suspender solo el supervisor, usa
+`launchctl bootout gui/$(id -u)/com.taiico.crm.metlife-chrome`.
+Para volver a cargarlo en la misma sesión, usa
+`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.taiico.crm.metlife-chrome.plist`.

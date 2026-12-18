@@ -143,6 +143,8 @@ async def preview_renewal_whatsapp(request: RenewalWhatsAppRequest):
 async def send_test_renewal_whatsapp_to_configured_recipients(
     request: RenewalWhatsAppRequest,
 ) -> dict:
+    if os.getenv('WHATSAPP_SEND_ENABLED', '').strip().lower() not in {'1','true','yes'}:
+        raise HTTPException(409, 'Los envíos de WhatsApp están desactivados, incluidas las pruebas.')
     settings = whatsapp_settings()
     recipients = configured_test_recipients(settings)
     results = []

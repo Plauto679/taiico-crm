@@ -204,3 +204,39 @@ def test_analysis_is_scoped_to_visible_evidence_and_ia_permission(pilot):
         ADMIN,module_permissions={**ADMIN.module_permissions,'accesos':'operacion'})
     assert api.get(url).json()['items'][0]['analysis']['id']=='allowed'
     assert 'analysis' not in api.get('/communications').json()['items'][0]
+
+
+def test_general_birthday_contact_is_client_only(pilot):
+    api,_,_=pilot
+    data=contact(policy='',reason='Felicitación de cumpleaños',area='Atención',direction='Saliente')
+    assert api.post('/communications/manual',json=data).is_success
+    row=api.get('/communications?client_id=c1').json()['items'][0]
+    assert row['policy']==row['branch']==''
+    assert not api.get('/communications?policy=001').json()['items']
+    assert api.post('/communications/manual',json=contact(client_id='c2',policy='')).status_code==404
+    assert api.post('/communications/manual',json=contact(policy='',follow_intent='enviar_poliza')).status_code==422
+
+
+def test_waiting_across_channels_before_filters(pilot):
+    api, _, _ = pilot
+    url='/communications?awaiting_reply=true'
+    for minute in ('30','31'):
+        assert api.post('/communications/manual',json=contact(occurred_at='2025-05-20T22:'+minute)).is_success
+    data=api.get(url).json()
+    assert data['total']==1 and data['items'][0]['waiting_reason']=='Sin respuesta registrada'
+    assert api.post('/communications/manual',json=contact(direction='Saliente',channel='WhatsApp',
+                    policy='',occurred_at='2025-05-20T22:32')).is_success
+    assert api.get(url+'&direction=Entrante&channel=Llamada&policy=001').json()['total']==0
+    assert api.get('/communications').json()['items'][0]['direction']=='Saliente'
+
+
+def test_waiting_notes_failures_and_tasks():
+    def row(key,day,direction,**extra):
+        return dict(id=key,client_id='c',direction=direction,occurred_at=day,recorded_at='2026-01-05T00:00:00+00:00',**extra)
+    rows=[row('in','2026-01-02T10:00:00+00:00','Entrante'),
+          row('failed','2026-01-03T11:00:00+00:00','Saliente',outcome='Fallido'),
+          row('note',None,'Registro'),row('summary','2026-01-04T11:00:00+00:00','Registro')]
+    assert min(rows,key=history.sort_key)['id']=='note'
+    assert history.waiting_clients(rows,{})[0]['id']=='in'
+    assert not history.waiting_clients(rows,{'in':{'completed'}})
+    assert history.waiting_clients(rows,{'summary':{'pending'}})[0]['id']=='summary'

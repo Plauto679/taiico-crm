@@ -138,3 +138,15 @@ No se requieren credenciales ni consultas a producción para estas pruebas.
 Plauto invoca Renovaciones en modo `strict`: un fallo de la fuente genera 502 con
 mensaje genérico, nunca una lista vacía. La ruta HTTP conserva su comportamiento
 previo mediante el valor predeterminado de ese parámetro interno.
+
+### Cumpleaños de clientes
+
+El MCP privado ofrece `list_client_birthdays` con el alcance `clients:read` y lectura de Clientes y Cumpleaños. Los resultados se limitan a la intersección de ambos módulos. Cada fila contiene el nombre y la fecha del cumpleaños en el periodo, sin RFC ni año de nacimiento.
+
+| Solicitud | Argumentos |
+| --- | --- |
+| Cumpleaños de hoy | `{"period":"today"}` |
+| Semana actual de lunes a domingo | `{"period":"week"}` |
+| Mes calendario actual | `{"period":"month"}` |
+
+Los periodos incluyen ambos extremos en horario de Ciudad de México. Se incluyen días transcurridos. En años no bisiestos el 29 de febrero se observa el 28. Consulta `meta.total_matching` para el total y usa `meta.next_cursor` como `cursor` hasta recibir null, conservando periodo y límite (de 1 a 100, por defecto 100). Si caduca el cursor o cambia el periodo, reinicia la consulta.

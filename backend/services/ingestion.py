@@ -131,7 +131,7 @@ def create_data_quality_issue(db, ingestion_run_id, ingestion_record_id, issue):
     )
 
 
-def find_policy_match(db, insurer_id: str, policy_number: str | None):
+def find_policy_match(db, insurer_id: str, policy_number: str | None, *, branch=None):
     if not policy_number:
         return None, "failed", Decimal("0.00"), "missing_policy_number"
 
@@ -145,6 +145,11 @@ def find_policy_match(db, insurer_id: str, policy_number: str | None):
         return matches[0], "matched", Decimal("1.00"), "policy_number_exact"
     if len(matches) > 1:
         return None, "ambiguous", Decimal("0.50"), "multiple_policy_number_matches"
+    if insurer_id == "metlife" and branch == "VIDA":
+        from services.vida_identity import find_vida_alias
+        alias = find_vida_alias(db, policy_number)
+        if alias:
+            return alias, "matched", Decimal("1.00"), "verified_vida_alias"
     return None, "unmatched", Decimal("0.00"), "policy_number_not_found"
 
 
@@ -523,7 +528,9 @@ def ingest_metlife_cobranza_from_local_file(source_path: Path, sheets: list[str]
                 continue
 
             policy_number = row.normalized_payload.get("policy_number")
-            policy, recon_status, confidence, match_basis = find_policy_match(db, "metlife", policy_number)
+            policy, recon_status, confidence, match_basis = find_policy_match(
+                db, "metlife", policy_number, branch=row.normalized_payload.get("product_branch")
+            )
             if row.issues and any(issue["issue_type"] == "missing_policy_number" for issue in row.issues):
                 recon_status = "failed"
 

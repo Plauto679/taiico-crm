@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import os
+import re
 from pathlib import Path
 from threading import Event, Thread
 from typing import Literal
@@ -62,7 +63,24 @@ def latest(db):
 
 
 def sources(db, profile):
-    return {r['id']:r for r in timeline(db,eligible(db,profile))}
+    from services.contact_whatsapp import events as whatsapp_events
+    allowed = eligible(db,profile)
+    records = {r['id']:r for r in timeline(db,allowed)}
+    # Shared and manually imported mail is outside the individual opt-in.
+    if allowed and permitted(profile):
+        for row in whatsapp_events(db,allowed,profile,False):
+            if (row['mine'] and row['direction']=='Entrante' and row.get('kind')=='text'
+                    and row['policy'] and row.get('notes','').strip()):
+                records[row['id']] = row
+        cfg=latest(db)
+        if cfg and cfg.username==profile.username and cfg.settings.get('own_gmail'):
+            from services.contact_gmail import events as gmail_events
+            for row in gmail_events(db,allowed,profile,False,live_owner=True,since=cfg.live_since):
+                outbound=(cfg.settings.get('closures') and row.get('sent_verified')
+                          and datetime.fromisoformat(row['occurred_at']).replace(tzinfo=None)>=cfg.created_at)
+                if (row['direction']=='Entrante' or outbound) and row['policy'] and row['mine']:
+                    records[row['id']]=row
+    return records
 
 
 def thread_id(row):
@@ -70,6 +88,9 @@ def thread_id(row):
     # calls simply because they concern the same policy.
     key = [row['client_id'],row['policy'],row['channel'],row['username'],
            row.get('thread_id') or row['id'],row.get('sender') or '']
+    # Never combine two outbound messages to infer a single delivery.
+    if row['direction']=='Saliente':
+        key.append(row['id'])
     return sha256(json.dumps(key).encode()).hexdigest()
 
 
@@ -83,11 +104,13 @@ def batches(records, done, config, policy, current):
         if historical and not config.history_before:
             continue
         text='\n'.join(str(row.get(k) or '') for k in ('reason','outcome','notes','next_step'))
+        if row.get('source')=='Gmail' and row['direction']=='Saliente':
+            text=ai.redact(row['notes'])
         if row.get('provenance'):
             text='Nota de seguimiento importada. Autor y fecha de contacto desconocidos. No acredita comunicación. '+text
         name=row.get('name','')
         if name:
-            text=text.replace(name,'[cliente]')
+            text=re.sub(re.escape(name),'[cliente]',text,flags=re.I)
         if row.get('policy'):
             text=text.replace(row['policy'],'[póliza]')
         groups[historical,thread_id(row)].append(dict(id=key,text=text,
@@ -123,7 +146,13 @@ def context_for(runs, thread, records, rows):
             return ''
         if all(k in records and datetime.fromisoformat(records[k]['occurred_at'] or records[k]['recorded_at']).timestamp()<cutoff for k in run.source_ids):
             # Do not import historical text into the live budget.
-            if run.historical:
+            if run.historical or run.result.get('closed_task_id'):
+                return ''
+            if any(newer.result and newer.result.get('closed_task_id') and newer.state=='listo'
+                   and newer.created_at>run.created_at and any(
+                       k in records and records[k]['client_id']==records[rows[0]['id']]['client_id']
+                       and records[k]['policy']==records[rows[0]['id']]['policy'] for k in newer.source_ids)
+                   for newer in runs):
                 return ''
             intents=[a['intent'] for a in run.result['suggestions'] if a['operation']!='posible_cierre']
             return json.dumps({'resumen':run.result['summary'],'solicitudes_previas':intents},ensure_ascii=False)
@@ -158,6 +187,16 @@ def tick():
             if available<=0:
                 continue
             context='' if historical else context_for(runs,thread,records,rows)
+            targets={}
+            if not historical and policy.closures and rows[0]['direction']=='Saliente':
+                from services.contact_cases import closure_targets
+                reply=records[rows[0]['id']]
+                targets=closure_targets(db,profile,cfg,reply,records)
+                if reply.get('source')=='Gmail' and not targets:
+                    continue
+                context=json.dumps(dict(solicitudes_previas=list(targets),
+                    solicitudes={k:v[2] for k,v in targets.items()},
+                    adjuntos_compatibles=reply.get('documents',[])),ensure_ascii=False)
             try:
                 content=ai.prepare(rows,context,policy)
             except ValueError:
@@ -171,7 +210,7 @@ def tick():
             if reservation<=available:
                 break
         else:
-            return 15
+            return 5
         run_id=ai.fingerprint(rows)
         revision=cfg.revision
         run=AIRun(id=run_id,revision=revision,created_at=current,thread=thread,
@@ -199,6 +238,14 @@ def tick():
                 db.commit()
                 return 1
             fresh=sources(db,access(get_access_profile(current_config.username)))
+            if targets:
+                from services.contact_cases import closure_targets
+                reply=fresh.get(run.source_ids[0])
+                if not reply or closure_targets(db,profile,current_config,reply,fresh)!=targets:
+                    run.state='revisar'
+                    run.reserved=0
+                    db.commit()
+                    return 1
             if not all(k in fresh and thread_id(fresh[k])==thread for k in run.source_ids):
                 run.state='excluido'
                 run.reserved=0
@@ -236,7 +283,7 @@ def tick():
                 from services.contact_cases import apply_run
                 try:
                     with db.begin_nested():
-                        apply_run(db,run,profile)
+                        apply_run(db,run,profile,targets=targets)
                 except Exception as exc:
                     logger.warning('Contact action deferred (%s)',type(exc).__name__)
                     run.state='revisar'
@@ -269,6 +316,8 @@ def save(payload: Update, profile=Depends(access)):
             raise HTTPException(409,'Cambió la configuración. Actualiza antes de guardar.')
         p=payload.policy
         active=p.mode!='pausa'
+        if active and p.auto_close and not (p.mode=='acciones' and p.closures and p.extract and p.automatic_intents):
+            raise HTTPException(422,'Activa la detección de cierres y selecciona las categorías permitidas.')
         if p.mode=='acciones' and (not profile.can_operate('pendientes') or
                 not ((p.automatic_intents and p.extract) or p.close_renewal)):
             raise HTTPException(422,'Selecciona las acciones permitidas y verifica los permisos de Pendientes.')
@@ -306,6 +355,11 @@ def overview(profile=Depends(access)):
         times=sorted(c['ms'] for c in calls)
         done={k for r in visible for k in r.source_ids}
         pending=batches(records,done,cfg,policy,now()) if cfg and cfg.live_since else []
+        if policy.closures:
+            from services.contact_cases import closure_targets
+            pending=[batch for batch in pending if batch[2][0]['direction']!='Saliente'
+                     or records[batch[2][0]['id']].get('source')!='Gmail'
+                     or closure_targets(db,profile,cfg,records[batch[2][0]['id']],records)]
         return dict(policy=policy.model_dump(),revision=cfg.revision if cfg else 0,
             provider_ready=bool(os.getenv('OPENAI_API_KEY')),version=ai.VERSION,
             history_enabled=bool(cfg and cfg.history_before),

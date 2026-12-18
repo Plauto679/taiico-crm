@@ -27,6 +27,7 @@ from services.metlife_agent_directory import (
     DEFAULT_AGENTS_FILE_ID,
     clear_agent_directory_cache,
     normalize_agent_key,
+    normalize_agent_match_key,
 )
 from services.pendientes import _download_workbook
 from services.agent_scope import normalize_rfc, profile_allows_insurer, resolve_agent_scope
@@ -281,6 +282,8 @@ def _write_agent(context: WorkbookContext, row_number: int, values: dict[str, ob
     for field, source_column in SOURCE_COLUMNS.items():
         cell = context.sheet.cell(row_number, context.columns[source_column])
         cell.value = values[field] or None
+        if field == "correo_personal" and cell.value:
+            cell.data_type = "s"
         if field in {"inicio_vigencia_cedula", "fin_vigencia_cedula"} and values[field]:
             cell.number_format = "dd/mm/yyyy"
     full_name = " ".join(
@@ -341,6 +344,126 @@ def _upload_workbook(file_id: str, workbook_bytes: bytes) -> None:
         media_body=media,
         supportsAllDrives=True,
     ).execute()
+
+
+AARCO_GROUP = "AARCO & AXA"
+
+
+def _directory_matches(rows, carrier, key):
+    from services.auth import PROMOTORIAS
+
+    def matches(row):
+        group = row["promotoria"].strip().upper()
+        if carrier == "AARCO_AXA":
+            return (group in {"AARCO", "AXA", "AARCO_AXA", AARCO_GROUP}
+                    and " ".join(row["nombre"].upper().split()) == " ".join(key.upper().split()))
+        if carrier == "SURA":
+            fields = ("clave_definitiva",)
+            if group != "SURA":
+                return False
+        elif carrier == "METLIFE" and group in PROMOTORIAS:
+            fields = ("clave_definitiva", "clave_arranque")
+        else:
+            return False
+        return any(normalize_agent_match_key(row.get(field)) == normalize_agent_match_key(key)
+                   for field in fields)
+    return [row for row in rows if matches(row)]
+
+
+def renewal_agent_contact(carrier: str, key: str, profile: AccessProfile) -> dict:
+    key = " ".join(key.split())
+    if not key or key[0] in "=+-@" or key.upper() in {"N/A", "SIN AGENTE", "SIN DATO"}:
+        raise HTTPException(422, "La póliza no tiene un agente identificado para esta vigencia.")
+    try:
+        rows = load_agents_directory()["agents"]
+    except Exception as exc:
+        raise HTTPException(502, "No se pudo consultar el directorio de Agentes.") from exc
+    matches = _directory_matches(rows, carrier, key)
+    if not matches and carrier == "AARCO_AXA":
+        return {"carrier": carrier, "promotoria": AARCO_GROUP, "name": key,
+                "email": "", "code": "", "new": True}
+    if len(matches) != 1:
+        raise HTTPException(422, "Se necesita una coincidencia única en Agentes. Revisa la asignación de la póliza.")
+    agent = matches[0]
+    require_promotoria_access(profile, agent["promotoria"])
+    if not agent["recibir_comunicaciones"]:
+        raise HTTPException(422, "El agente tiene desactivadas las comunicaciones.")
+    return {"carrier": carrier, "promotoria": agent["promotoria"], "name": agent["nombre"],
+            "email": agent["correo_personal"], "code": key if carrier == "METLIFE" else ""}
+
+
+def can_save_agent_email(profile: AccessProfile, contact: dict) -> bool:
+    return (profile.can_operate("agentes") and profile_allows_promotoria(profile, contact.get("promotoria", "SURA"))
+            and profile_allows_insurer(profile, contact.get("carrier", "SURA")))
+
+
+def _replace_unchanged_directory(file_id: str, original: bytes, updated: bytes) -> None:
+    # Drive v2 exposes the ETag required for an atomic conditional media replacement.
+    import google.auth
+    from google.auth.transport.requests import AuthorizedSession
+
+    credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/drive"])
+    with AuthorizedSession(credentials) as session:
+        metadata = session.get(
+            f"https://www.googleapis.com/drive/v2/files/{file_id}",
+            params={"fields": "etag,md5Checksum", "supportsAllDrives": "true"}, timeout=15,
+        )
+        metadata.raise_for_status()
+        revision = metadata.json()
+        if revision["md5Checksum"] != hashlib.md5(original).hexdigest() or not revision["etag"]:
+            raise RuntimeError("La base de agentes cambió durante el envío")
+        response = session.put(
+            f"https://www.googleapis.com/upload/drive/v2/files/{file_id}", data=updated,
+            params={"uploadType": "media", "supportsAllDrives": "true", "fields": "md5Checksum"},
+            headers={"If-Match": revision["etag"],
+                     "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+            timeout=30,
+        )
+        response.raise_for_status()
+        if response.json()["md5Checksum"] != hashlib.md5(updated).hexdigest():
+            raise RuntimeError("No se pudo verificar el directorio actualizado")
+
+
+def save_missing_agent_email(profile: AccessProfile, contact: dict, email: str) -> bool:
+    if not can_save_agent_email(profile, contact) or contact.get("email") or not email:
+        return False
+    carrier = contact.get("carrier", "SURA")
+    key = contact["name"] if carrier == "AARCO_AXA" else contact["code"]
+    if not key:
+        return False
+    with _write_lock:
+        file_id = _file_id()
+        raw = _download_workbook(file_id)
+        context = _workbook_context(raw)
+        sheet = context.sheet
+        rows = (_agent_from_row(context, i) for i in range(2, sheet.max_row + 1))
+        matches = _directory_matches(rows, carrier, key)
+        agent = None
+        if not matches and carrier == "AARCO_AXA" and contact.get("new"):
+            updated = mutate_agent_workbook(raw, AgentFields(
+                nombres=key, promotoria=AARCO_GROUP, correo_personal=email))
+        elif len(matches) == 1:
+            agent = matches[0]
+            if (agent["nombre"] != contact["name"] or
+                    agent["promotoria"].strip().upper() != contact.get("promotoria", "SURA").strip().upper()):
+                return False
+            if agent["correo_personal"]:
+                return agent["correo_personal"].casefold() == email.casefold()
+            row = agent["row_number"]
+            cell = sheet.cell(row, context.columns["Correo_Personal"])
+            cell.value = email.strip()
+            cell.data_type = "s"
+            output = io.BytesIO()
+            context.workbook.save(output)
+            updated = output.getvalue()
+        else:
+            return False
+        _replace_unchanged_directory(file_id, raw, updated)
+        clear_agent_directory_cache()
+        data_cache.invalidate("cumpleanos:agentes")
+        if agent:
+            sync_identity(agent, _agent_from_row(context, row))
+        return True
 
 
 def _save_mutation(

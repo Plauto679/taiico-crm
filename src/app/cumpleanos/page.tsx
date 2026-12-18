@@ -9,9 +9,9 @@ export default async function CumpleanosPage() {
 
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <div className="flex-none px-8 pb-4 pt-8">
-                <h1 className="text-2xl font-bold text-white">Cumpleaños de clientes</h1>
-                <p className="mt-1 text-sm text-blue-100">
+            <div className="flex-none px-8 py-2 md:pb-4 md:pt-8">
+                <h1 className="text-xl md:text-2xl font-bold text-white">Cumpleaños de clientes</h1>
+                <p className="mt-1 hidden md:block text-sm text-blue-100">
                     Cumpleaños derivados del RFC del registro maestro de Clientes y relacionados con su agente.
                 </p>
             </div>

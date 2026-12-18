@@ -10,7 +10,7 @@ import { fetchFromApi } from '@/lib/api';
 
 type Policy = {name: string; client_id: string; policy: string; branch: string};
 type Entry = Policy & {
-  id: string; occurred_at: string|null; recorded_at:string; username: string|null; area: string; source: string;
+  waiting_reason?:string; id: string; occurred_at: string|null; recorded_at:string; username: string|null; area: string; source: string;
   direction: string; channel: string; reason: string; outcome: string; notes: string;
   provenance?: {filename:string;sheet:string;row:number;imported_at:string;imported_by:string};
   analysis?: {id:string;decision?:string;result:{summary:string;categories:string[];suggestions:{intent:string;operation:string}[]}};
@@ -34,6 +34,7 @@ function Register({scope, close}: {scope: string; close: (saved:boolean)=>void})
   const [search, setSearch] = useState('');
   const [results, setResults] = useState<{items:Policy[]; total:number;intents?:Record<string,string>}>();
   const [intent,setIntent]=useState('');
+  const [general,setGeneral]=useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [request] = useState(() => crypto.randomUUID());
@@ -51,7 +52,8 @@ function Register({scope, close}: {scope: string; close: (saved:boolean)=>void})
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const values = Object.fromEntries(new FormData(e.currentTarget));
-    const selected = results?.items.find(i => i.policy === values.policy);
+    const selected = results?.items.find(i => general ? i.client_id === values.policy : i.policy === values.policy);
+    if (general) values.policy='';
     if (!selected || saving) return;
     setSaving(true); setError('');
     try {
@@ -71,10 +73,16 @@ function Register({scope, close}: {scope: string; close: (saved:boolean)=>void})
     <form onSubmit={submit} className="grid gap-3 text-sm sm:grid-cols-2">
       <label className="sm:col-span-2">Buscar cliente o póliza
         <input className={field} value={search} onChange={e=>{setResults(undefined);setSearch(e.target.value);}} placeholder="Nombre o número de póliza" /></label>
-      <label className="sm:col-span-2">Cliente y póliza de cartera directa
-        <select key={search + ':' + results?.total} className={field} name="policy" required defaultValue={results?.total===1 ? results.items[0].policy : ''}>
-          <option value="">{!results?'Buscando…':results.total ? 'Selecciona una póliza':'Sin coincidencias'}</option>
-          {results?.items.map(p=><option key={p.policy} value={p.policy}>{p.name} · {p.branch} {p.policy}</option>)}
+      <label className="sm:col-span-2 flex items-center gap-2">
+        <input type="checkbox" checked={general} onChange={e=>{setGeneral(e.target.checked);setIntent('');}}/>
+        Contacto general sin póliza (cumpleaños o información general)
+      </label>
+      <label className="sm:col-span-2">{general?'Cliente':'Cliente y póliza de cartera directa'}
+        <select key={String(general) + search + ':' + results?.total} className={field} name="policy" required defaultValue={results?.total===1 ? (general?results.items[0].client_id:results.items[0].policy) : ''}>
+          <option value="">{!results?'Buscando…':results.total ? (general?'Selecciona un cliente':'Selecciona una póliza'):'Sin coincidencias'}</option>
+          {general ? Array.from(new Map(results?.items.map(p=>[p.client_id,p])).values()).map(p=>
+            <option key={p.client_id} value={p.client_id}>{p.name} · {p.client_id.slice(-6)}</option>) :
+          results?.items.map(p=><option key={p.policy} value={p.policy}>{p.name} · {p.branch} {p.policy}</option>)}
         </select>{(results?.total||0)>80 && <small>Primeras 80 coincidencias. Escribe para acotar.</small>}</label>
       <label>Canal<select className={field} name="channel"><Options items={channels}/></select></label>
       <label>Sentido<select className={field} name="direction"><Options items={['Entrante','Saliente']}/></select></label>
@@ -84,7 +92,7 @@ function Register({scope, close}: {scope: string; close: (saved:boolean)=>void})
       <label>Resultado<input className={field} name="outcome" maxLength={160} required /></label>
       <label className="sm:col-span-2">Notas<textarea rows={3} className={field} name="notes" maxLength={5000}/></label>
       <label className="sm:col-span-2">Próximo paso<input className={field} name="next_step" maxLength={500}/></label>
-      {results?.intents&&Object.keys(results.intents).length>0&&<>
+      {!general&&results?.intents&&Object.keys(results.intents).length>0&&<>
         <label>Seguimiento<select className={field} value={intent} onChange={e=>setIntent(e.target.value)}>
           <option value="">Guardar solo la nota</option>
           {Object.entries(results.intents).map(([key,value])=><option key={key} value={key}>{value}</option>)}
@@ -108,6 +116,7 @@ const intents: Record<string,string> = {
 
 function presentation(row:Entry) {
   const incoming=row.direction==='Entrante';
+  if(row.source==='Muse') return {icon:MessageCircle,title:row.reason,tone:'text-teal-800 bg-teal-50'};
   if(row.provenance) return {icon:FileSpreadsheet,title:'Seguimiento importado',tone:'text-amber-800 bg-amber-50'};
   if(row.direction==='Registro') return {icon:NotebookPen,title:'Nota de bitácora',tone:'text-slate-600 bg-slate-100'};
   if(row.channel==='WhatsApp') return {icon:MessageCircle,title:incoming?'WhatsApp recibido':'WhatsApp saliente',tone:'text-emerald-700 bg-emerald-50'};
@@ -164,7 +173,7 @@ function Content({row,onReview}:{row:Entry;onReview:(id:string,decision:string)=
     {row.notes&&<div className={'mt-3 whitespace-pre-wrap rounded-xl px-4 py-3 leading-6 '+(chat?(row.direction==='Entrante'?'mr-auto max-w-[85%] bg-slate-100':'ml-auto max-w-[85%] bg-emerald-50'):'bg-slate-50')}>
       {(imported||row.source==='Manual'||row.direction==='Registro')&&<p className="mb-1 text-xs font-semibold text-slate-500">{imported?'Nota del archivo':'Notas del registro'}</p>}{row.notes}
     </div>}
-    {row.source==='Gmail'&&<a className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-blue-700" href={'/api/contact-gmail/original/'+row.id.slice(6)} download><Mail size={16}/>Descargar correo original con adjuntos (.eml)</a>}
+    {row.source==='Gmail'&&row.mine&&<a className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-blue-700" href={'/api/contact-gmail/original/'+row.id.slice(6)} download><Mail size={16}/>Descargar correo original con adjuntos (.eml)</a>}
     {row.attachments?.map((name,i)=><div key={i} className="mt-2 flex gap-2"><Paperclip size={15}/>{name}</div>)}
     {row.next_step&&<p className="mt-3"><strong>Próximo paso · </strong>{row.next_step}</p>}
     {imported?<section className="mt-4 rounded-xl border border-amber-200 bg-amber-50/50 p-4">
@@ -232,6 +241,7 @@ export default function ContactHistory({clientId='',policy='',event=''}:{clientI
   const scope = new URLSearchParams({client_id:clientId,policy,event_id:event}).toString();
   const individual=!!(clientId||policy);
   const [query,setQuery]=useState('');
+  const waiting=new URLSearchParams(query).has('awaiting_reply');
   const [cursor,setCursor]=useState('');
   const [page,setPage]=useState<Page>();
   const [error,setError]=useState('');
@@ -277,7 +287,7 @@ export default function ContactHistory({clientId='',policy='',event=''}:{clientI
         <div className="mb-5 flex flex-wrap items-center gap-3">
           <div className="min-w-0 flex-1 basis-48">
             <h2 className="text-xl font-semibold tracking-tight text-slate-900 [overflow-wrap:anywhere]">{individual?page?.client?.name||'Historial del cliente':'Actividad general'}</h2>
-            <p className="mt-1 text-xs text-slate-500">{policy&&'Póliza '+policy+' · '}{page? `${page.total} ${page.total===1?'registro':'registros'} · ${page.imports} de Excel`:'Historial de comunicaciones'}</p>
+            <p className="mt-1 text-xs text-slate-500">{policy&&'Póliza '+policy+' · '}{page? waiting? `${page.total} ${page.total===1?'cliente':'clientes'} en espera de respuesta` : `${page.total} ${page.total===1?'registro':'registros'} · ${page.imports} de Excel`:'Historial de comunicaciones'}</p>
           </div>
           {!individual&&page?.can_write&&<WhatsAppStatus/>}
           {!individual&&page?.can_write&&<GmailPilot refresh={()=>refresh(n=>n+1)}/>}
@@ -293,6 +303,10 @@ export default function ContactHistory({clientId='',policy='',event=''}:{clientI
                 <input aria-label="Buscar en el historial" name="q" className={field+' pr-10'} maxLength={200} placeholder={individual?'Buscar en el historial':'Buscar cliente, póliza, nota o archivo'}/>
                 <button className="absolute inset-y-0 right-0 px-3 text-slate-500" aria-label="Buscar"><Search size={17}/></button>
               </div>
+              {!individual&&!event&&<label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium has-checked:border-amber-400 has-checked:bg-amber-50 has-checked:text-amber-900">
+                <input type="checkbox" name="awaiting_reply" value="true" onChange={()=>search()} className="size-4 accent-amber-700"/>
+                Clientes en espera de respuesta
+              </label>}
               <select aria-label="Canal" name="channel" onChange={()=>search()} className="max-w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm">
                 <option value="">Todos los canales</option><Options items={[...channels,'Sin identificar']}/></select>
               {query&&<button className="text-xs font-semibold text-blue-700" type="button" onClick={()=>search(true)}>Limpiar</button>}
@@ -300,7 +314,7 @@ export default function ContactHistory({clientId='',policy='',event=''}:{clientI
                 <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium"><SlidersHorizontal size={15}/>Filtros<ChevronDown size={14} className="group-open:rotate-180"/></summary>
                 <div className="mt-2 grid gap-3 rounded-xl bg-slate-50 p-4 text-xs sm:grid-cols-3">
                   <label>Área<select name="area" className={field}><option value="">Todas</option><Options items={areas}/></select></label>
-                  <label>Origen<select name="source" className={field}><option value="">Todos</option><option value="Importación">Importación de Excel</option><Options items={['Bitácora','Manual','CRM','Gmail','WhatsApp']}/></select></label>
+                  <label>Origen<select name="source" className={field}><option value="">Todos</option><option value="Importación">Importación de Excel</option><Options items={['Bitácora','Manual','CRM','Gmail','WhatsApp','Muse']}/></select></label>
                   <label>Sentido<select name="direction" className={field}><option value="">Todos</option><Options items={['Entrante','Saliente','Registro']}/></select></label>
                   <label>Responsable<input name="username" className={field}/></label>
                   <label>Desde<input type="date" name="start" className={field}/></label>
@@ -310,6 +324,7 @@ export default function ContactHistory({clientId='',policy='',event=''}:{clientI
                 </div>
               </details>
             </form>
+            {waiting&&<p className="mb-3 text-sm text-slate-600">Último contacto entrante sin respuesta registrada o pendiente abierto de responder o devolver la llamada. Se muestra una entrada por cliente.</p>}
             {page&&page.total>0&&page.total===page.imports&&<div className="mb-4 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900">
               <FileSpreadsheet className="mt-0.5 shrink-0" size={16}/><span>Solo hay notas de Excel en esta vista. Las fechas indican cuándo se importaron. No se conoce la fecha del contacto original.</span>
             </div>}
@@ -318,10 +333,10 @@ export default function ContactHistory({clientId='',policy='',event=''}:{clientI
               {rows.map((row,i)=>{
                 const {icon:Icon,title,tone}=presentation(row);
                 const open=row.id===current;
-                const date=day.format(timeOf(row));
+                const date=(row.provenance?'Importación · ':'')+day.format(timeOf(row));
                 const preview=[row.reason,row.notes].filter(Boolean).join(' · ');
                 return <div key={row.id}>
-                  {(!i||date!==day.format(timeOf(rows[i-1])))&&<h3 className="mb-3 mt-5 flex items-center gap-3 text-xs font-semibold text-slate-500">
+                  {(!i||date!==(rows[i-1].provenance?'Importación · ':'')+day.format(timeOf(rows[i-1])))&&<h3 className="mb-3 mt-5 flex items-center gap-3 text-xs font-semibold text-slate-500">
                     <span className="first-letter:uppercase">{date}</span><span className="h-px flex-1 bg-slate-200"/></h3>}
                   <div className="relative flex items-start gap-2 sm:gap-3">
                     {i<rows.length-1&&<span className="absolute -bottom-5 left-4 top-7 w-px bg-slate-200"/>}
@@ -333,6 +348,7 @@ export default function ContactHistory({clientId='',policy='',event=''}:{clientI
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="text-sm font-semibold text-slate-900">{title}</span>
                           <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{row.area}</span>
+                          {row.waiting_reason&&<span className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900">{row.waiting_reason}</span>}
                           <time className="ml-auto text-xs tabular-nums text-slate-500" dateTime={timeOf(row).toISOString()}>{row.provenance?'Importación · ':''}{hour.format(timeOf(row))}</time>
                           <ChevronDown size={15} className={'shrink-0 text-slate-500 '+(open?'rotate-180':'')}/>
                         </div>
@@ -342,7 +358,7 @@ export default function ContactHistory({clientId='',policy='',event=''}:{clientI
                       </button>
                       {open&&<Content row={row} onReview={onReview}/>}
                       {open&&page?.can_write&&row.source==='WhatsApp'&&row.direction==='Entrante'&&<div className="px-4 pb-4"><WhatsAppActions row={row} refresh={()=>refresh(n=>n+1)}/></div>}
-                      {open&&row.policy&&page?.can_follow&&<section className="border-t border-slate-200 p-4">
+                      {open&&(row.policy||row.source==='Muse')&&page?.can_follow&&<section className="border-t border-slate-200 p-4">
                         <h3 className="mb-2 text-sm font-semibold">Pendientes vinculados</h3>
                         <ContactTasks row={row}/>
                       </section>}
@@ -352,7 +368,7 @@ export default function ContactHistory({clientId='',policy='',event=''}:{clientI
               })}
             </div>
             {busy?<p role="status" className="p-6 text-center text-sm">Consultando actividad…</p>:!error&&!rows.length?
-              <p className="rounded-xl bg-slate-50 p-8 text-center text-sm text-slate-500">Sin registros para esta consulta.</p>:page?.cursor&&
+              <p className="rounded-xl bg-slate-50 p-8 text-center text-sm text-slate-500">{waiting?'No hay clientes en espera con estos filtros.':'Sin registros para esta consulta.'}</p>:page?.cursor&&
               <button className="w-full p-4 text-sm font-semibold text-blue-700" onClick={()=>{setBusy(true);setError('');setCursor(page.cursor!);refresh(n=>n+1);}}>Ver actividad anterior</button>}
           </div>
           {page?.client&&<div className={'order-first min-w-0 lg:sticky lg:top-4 lg:order-last lg:block '+(inspector?'block':'hidden')}>

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import defer
 from starlette.concurrency import run_in_threadpool
 
-from database import SessionLocal, SuraEmissionLoad
+from database import SessionLocal, SuraEmissionLoad, SuraPortfolioHistory
 from parsers.sura_emision import digest, parse_workbook, statistics, consolidate_policies
 from services.authorization import current_access_profile, require_module_access
 from services.agent_scope import require_insurer_access, resolve_agent_scope
@@ -138,6 +138,41 @@ def latest_load(profile=Depends(require_module_access('carga_bases'))):
         return {'latest': {'filename': load.filename, 'applied_at': load.applied_at.isoformat() + 'Z'} if load else None}
 
 
+def agent_names(policy):
+    values = policy.get('varying', {}).get('AGENTE', [policy.get('common', {}).get('AGENTE')])
+    return list(dict.fromkeys(str(value).strip() for value in values if value and str(value).strip()))
+
+
+def agent_directory(policies, profile):
+    # Only infer a document's agent when visible emission rows agree on a single name.
+    names = {}
+    for policy in policies:
+        codes = policy.get('agent_codes', [])
+        if len(codes) == 1 and codes[0] and allowed(profile, policy):
+            names.setdefault(codes[0], set()).update(agent_names(policy))
+    return {code: next(iter(values)) for code, values in names.items() if len(values) == 1}
+
+
+def portfolio_view(db, emissions, profile, policy_id=None):
+    """Historical rows fill gaps only. Never feed assignments into collection or delivery."""
+    from services.sura_document_registry import with_documents, apply_statuses
+    current = with_documents(db, emissions)
+    history = db.query(SuraPortfolioHistory)
+    if policy_id is not None:
+        history = history.filter_by(policy_id=policy_id)
+    fallback = {}
+    for record in history:
+        past = record.summary
+        existing = current.get(record.policy_id)
+        if existing is None:
+            fallback[record.policy_id] = dict(past)
+        elif allowed(profile, past) and set(past['agent_codes']) != set(existing['agent_codes']):
+            existing['previous_agents'] = ' · '.join([*past['agent_codes'], *agent_names(past)])
+    if fallback:
+        current.update(apply_statuses(db, fallback))
+    return current
+
+
 @router.get('/periods', include_in_schema=False)
 @router.get('/policies')
 def list_policies(view: str = 'cartera', start_date: date | None = None, end_date: date | None = None,
@@ -150,8 +185,9 @@ def list_policies(view: str = 'cartera', start_date: date | None = None, end_dat
         rows = []
         excluded_dates = 0
         available_risks = set()
-        from services.sura_document_registry import with_documents
-        for policy in with_documents(db, policies_from(loads)).values():
+        emissions = policies_from(loads)
+        directory = agent_directory(emissions.values(), profile) if view == 'renovaciones' else {}
+        for policy in portfolio_view(db, emissions, profile).values():
             row = dict(policy)
             if not allowed(profile, row):
                 continue
@@ -164,6 +200,10 @@ def list_policies(view: str = 'cartera', start_date: date | None = None, end_dat
                 continue
             if risk_type and risk_type not in row['risk_types']:
                 continue
+            if view == 'renovaciones':
+                row['agent_names'] = agent_names(row) or list(dict.fromkeys(
+                    directory[code] for code in row.get('agent_codes', []) if code in directory
+                ))
             # Detailed common/variant values are fetched only when a row is opened.
             for field in ('common', 'varying', 'risk_details', 'references', 'reported_periods'):
                 row.pop(field, None)
@@ -180,8 +220,7 @@ def list_policies(view: str = 'cartera', start_date: date | None = None, end_dat
 def policy_detail(policy_id: str, view: str = 'cartera', profile=Depends(current_access_profile)):
     require_view(profile, view)
     with SessionLocal() as db:
-        from services.sura_document_registry import with_documents
-        policy = with_documents(db, policies_from(applied_loads(db))).get(policy_id)
+        policy = portfolio_view(db, policies_from(applied_loads(db)), profile, policy_id).get(policy_id)
         if policy is None or not allowed(profile, policy):
             raise HTTPException(404, 'Póliza no encontrada')
         from services.sura_clients import decorate_policy_clients
@@ -201,13 +240,12 @@ def update_renewal_status(policy_id: str, request: RenewalStatusRequest,
                           profile=Depends(require_module_access('renovaciones', operation=True))):
     from database import SuraRenewalStatus
     from services.renovaciones import RENEWAL_STATUS_OPTIONS
-    from services.sura_document_registry import with_documents
     require_insurer_access(profile, 'SURA')
     status = request.status.strip() if request.status is not None else None
     if status is not None and status not in RENEWAL_STATUS_OPTIONS:
         raise HTTPException(422, 'Selecciona un estatus de renovación válido')
     with SessionLocal() as db:
-        policy = with_documents(db, policies_from(applied_loads(db))).get(policy_id)
+        policy = portfolio_view(db, policies_from(applied_loads(db)), profile, policy_id).get(policy_id)
         if policy is None or not allowed(profile, policy):
             raise HTTPException(404, 'Póliza no encontrada')
         start, end = request.start_date.isoformat(), request.end_date.isoformat()
@@ -264,8 +302,8 @@ def create_manual_policy(payload: ManualPolicyRequest,
     from openpyxl import Workbook
     from services.base_loads import staging_root
     from services.sura_clients import sync_policy_clients
-    from services.sura_document_registry import with_documents
     require_insurer_access(profile, 'SURA')
+    from services.sura_document_registry import with_documents
     # Explicit check also protects direct invocations of this service.
     if not profile.can_operate('cartera'):
         raise HTTPException(403, 'No tienes permiso para registrar pólizas')

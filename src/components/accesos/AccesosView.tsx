@@ -1,5 +1,6 @@
 'use client';
 
+import { Pencil, Search, Trash2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
     ReaderPermissions,
@@ -24,6 +25,10 @@ const EMPTY_USER: AccessUserInput = {
     module_permissions: {},
 };
 const AGENT_OPERATION_MODULES = new Set(['agentes', 'cartera', 'pendientes', 'renovaciones']);
+
+function normalizeSearch(value: string) {
+    return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
 
 function permissionLabel(permission: string) {
     if (permission === 'operacion') return 'Operación';
@@ -72,6 +77,7 @@ export function AccesosView({
     const [reader, setReader] = useState(initialReader);
     const [readerEnabled, setReaderEnabled] = useState(false);
     const [users, setUsers] = useState(initialUsers);
+    const [query, setQuery] = useState('');
     const [editing, setEditing] = useState<AccessUserInput | null>(null);
     const [isCreate, setIsCreate] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -81,6 +87,28 @@ export function AccesosView({
         () => modules.filter((module) => module.key !== 'inicio'),
         [modules],
     );
+    const records = useMemo(() => {
+        const names = new Map(agents.map((agent) => [agent.rfc, agent.name]));
+        return users.map((user) => {
+            const name = user.role === 'agente' && user.rfc ? names.get(user.rfc) : undefined;
+            const modules = activeModules
+                .filter(({ key }) => user.module_permissions[key] !== 'ninguno')
+                .map(({ label }) => label);
+            if (user.role === 'admin' && user.module_permissions.pendientes === 'operacion'
+                && reader?.users[user.username.toLowerCase()]) {
+                modules.push('Lector y Reglas de Mesa de Control');
+            }
+            const searchText = normalizeSearch([
+                user.username, name, user.role, user.rfc, ...user.promotorias, ...modules,
+            ].join(' '));
+            return { user, name, modules, searchText };
+        });
+    }, [users, agents, activeModules, reader]);
+    const terms = normalizeSearch(query).split(/\s+/).filter(Boolean);
+    const results = terms.length
+        ? records.filter(({ searchText }) => terms.every((term) => searchText.includes(term)))
+        : records;
+
     const grant = editing && !isCreate && editing.role === 'admin' ? gmail?.[editing.username.toLowerCase()] : undefined;
     const canAssignReader = !!editing && !isCreate && editing.role === 'admin'
         && reader?.users[editing.username.toLowerCase()] !== undefined;
@@ -205,7 +233,7 @@ export function AccesosView({
 
     return (
         <div className="flex h-full min-h-0 flex-col gap-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
                 <div>
                     <h1 className="text-2xl font-bold text-white">Accesos</h1>
                     <p className="text-sm text-blue-100">
@@ -215,7 +243,7 @@ export function AccesosView({
                 <button
                     type="button"
                     onClick={openCreate}
-                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-blue-700"
+                    className="min-h-11 shrink-0 cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow hover:bg-blue-700"
                 >
                     Crear usuario
                 </button>
@@ -227,60 +255,80 @@ export function AccesosView({
                 </div>
             )}
 
-            <div className="min-h-0 overflow-auto rounded-xl bg-white shadow">
-                <table className="min-w-full divide-y divide-slate-200 text-sm">
-                    <thead className="sticky top-0 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-                        <tr>
-                            <th className="px-4 py-3">Usuario</th>
-                            <th className="px-4 py-3">Rol</th>
-                            <th className="px-4 py-3">Promotoría</th>
-                            <th className="px-4 py-3">RFC</th>
-                            <th className="px-4 py-3">Módulos activos</th>
-                            <th className="px-4 py-3 text-right">Acciones</th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-slate-700">
-                        {users.map((user) => {
-                            const enabledModules = activeModules.filter(
-                                (module) => user.module_permissions[module.key] !== 'ninguno',
-                            );
-                            if (user.role === 'admin' && user.module_permissions.pendientes === 'operacion'
-                                && reader?.users[user.username.toLowerCase()]) {
-                                enabledModules.push({key: 'mesa_lector', label: 'Lector y Reglas de Mesa de Control', column: ''});
-                            }
-                            return (
-                                <tr key={user.username} className="hover:bg-slate-50">
-                                    <td className="px-4 py-3 font-medium text-slate-900">{user.username}</td>
-                                    <td className="px-4 py-3 capitalize">{user.role}</td>
-                                    <td className="px-4 py-3">{user.promotorias.join(', ') || '—'}</td>
-                                    <td className="px-4 py-3">{user.rfc || '—'}</td>
-                                    <td className="px-4 py-3">
-                                        {enabledModules.length
-                                            ? enabledModules.map((module) => module.label).join(', ')
-                                            : 'Sin módulos'}
-                                    </td>
-                                    <td className="px-4 py-3 text-right">
-                                        <button
-                                            type="button"
-                                            onClick={() => openEdit(user)}
-                                            className="mr-3 text-sm font-semibold text-blue-600 hover:text-blue-800"
-                                        >
-                                            Editar
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => removeUser(user.username)}
-                                            className="text-sm font-semibold text-red-600 hover:text-red-800"
-                                        >
-                                            Eliminar
-                                        </button>
-                                    </td>
-                                </tr>
-                            );
-                        })}
-                    </tbody>
-                </table>
+            <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-white p-3 shadow-sm">
+                <div className="relative min-w-0 flex-[1_1_20rem]">
+                    <Search aria-hidden="true" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <input
+                        type="search"
+                        aria-label="Buscar por usuario, nombre, RFC, promotoría, rol o módulo"
+                        placeholder="Buscar por usuario, nombre, RFC, promotoría, rol o módulo"
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        className="h-11 w-full rounded-lg border border-slate-300 bg-slate-50 px-10 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-2 focus:outline-blue-600 [&::-webkit-search-cancel-button]:hidden"
+                    />
+                    {query && (
+                        <button
+                            type="button"
+                            aria-label="Limpiar búsqueda"
+                            onClick={() => setQuery('')}
+                            className="absolute inset-y-0 right-0 grid w-11 cursor-pointer place-items-center rounded-lg text-slate-600 hover:bg-slate-200"
+                        >
+                            <X size={18} aria-hidden="true" />
+                        </button>
+                    )}
+                </div>
+                <span role="status" className="pr-2 text-sm font-medium tabular-nums text-slate-600">
+                    {terms.length > 0 && `${results.length} de `}{users.length} {users.length === 1 ? 'usuario' : 'usuarios'}
+                </span>
             </div>
+
+            <ul className="@container min-h-0 space-y-3 overflow-y-auto pb-2">
+                {results.map(({ user, name, modules }) => (
+                    <li
+                        key={user.username}
+                        className="grid items-center gap-4 rounded-xl bg-white p-4 text-sm text-slate-700 shadow-sm @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto]"
+                    >
+                        <div className="min-w-0 [overflow-wrap:anywhere]">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <h2 className="text-base font-semibold text-slate-900">{user.username}</h2>
+                                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${user.role === 'admin'
+                                    ? 'bg-violet-100 text-violet-800' : 'bg-blue-50 text-blue-800'}`}>
+                                    {user.role}
+                                </span>
+                            </div>
+                            {name && <p className="mt-1">{name}</p>}
+                            <p className="mt-1 text-slate-600">RFC {user.rfc || '—'}</p>
+                        </div>
+                        <div className="space-y-1 [overflow-wrap:anywhere]">
+                            <p><strong className="font-semibold">Promotoría</strong> {user.promotorias.join(', ') || '—'}</p>
+                            <p><strong className="font-semibold">Módulos activos</strong> {modules.join(', ') || 'Ninguno'}</p>
+                        </div>
+                        <div className="flex gap-3" role="group" aria-label={`Acciones de ${user.username}`}>
+                            <button
+                                type="button"
+                                onClick={() => openEdit(user)}
+                                className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 font-semibold text-white hover:bg-blue-700"
+                            >
+                                <Pencil size={16} aria-hidden="true" />
+                                Editar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => removeUser(user.username)}
+                                className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 font-semibold text-red-700 hover:bg-red-100"
+                            >
+                                <Trash2 size={16} aria-hidden="true" />
+                                Eliminar
+                            </button>
+                        </div>
+                    </li>
+                ))}
+                {!results.length && (
+                    <li className="rounded-xl bg-white p-6 text-center text-sm text-slate-600">
+                        {users.length ? 'No se encontraron usuarios. Prueba con otra búsqueda.' : 'Aún no hay usuarios registrados.'}
+                    </li>
+                )}
+            </ul>
 
             {editing && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-6">
@@ -399,7 +447,7 @@ export function AccesosView({
                                             disabled={saving} value={gmailEnabled?'si':'no'} onChange={e=>setGmailEnabled(e.target.value==='si')}>
                                             <option value="no">Sin permiso</option><option value="si">Permitir activación</option>
                                         </select>
-                                        <span className="text-xs font-normal text-slate-600">Requiere Mail, acceso a Clientes y operación en Contacto. El titular activa la lectura en Mail. Revocar detiene la sincronización.</span>
+                                        <span className="text-xs font-normal text-slate-600">Requiere Mail, Clientes y cartera MetLife. El acceso al historial se administra por separado. El titular activa la lectura en Mail. Revocar detiene la sincronización.</span>
                                     </label>}
                                     {canAssignReader && (
                                         <label className="text-sm font-semibold text-slate-700">

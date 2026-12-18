@@ -111,6 +111,8 @@ export interface RenewalMailDraft {
     policy_number: string;
     client_name: string;
     agent_name?: string;
+    save_agent_email?: boolean;
+    create_agent_on_send?: boolean;
     prospector_options: { id: string; name: string; email: string }[];
     prospector_id?: string | null;
     sender: string;
@@ -134,7 +136,7 @@ export function prepareRenewalMail(payload: {
 
 export function sendRenewalMailDraft(id: string, payload: {
     to: string[]; cc: string[]; subject: string; body: string; attachment_ids: string[]; prospector_id?: string | null;
-}): Promise<{ message: string; actual_recipients: string[]; attachment_count: number }> {
+}): Promise<{ message: string; actual_recipients: string[]; attachment_count: number; agent_email_saved?: boolean }> {
     return fetchFromApi(`/renovaciones/mail-drafts/${id}/send`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
     });

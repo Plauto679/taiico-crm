@@ -1,7 +1,7 @@
 """Shared, read-only eligibility checks for SURA delivery and its UI."""
 from datetime import date, datetime
 from database import SuraPolicyClient, Prospector, SuraRenewalStatus
-from services.sura_renewals import delivery_target, INTERNAL_PROSPECTORS, shift_months
+from services.sura_renewals import delivery_target, INTERNAL_PROSPECTORS, shift_months, taiico_agent
 from services.renewal_portfolio_report import normalized
 from services.renewal_mail_drafts import prospector_contacts
 from services.sura_renewal_review import name_tokens
@@ -26,6 +26,9 @@ def delivery_eligibility(db, record):
     confirmation=e.get('renewal_confirmation') or {}
     if confirmation.get('kind') != 'renewal' or confirmation.get('sha256') != e.get('sha256') or not confirmation.get('source'):
         raise ValueError('Confirmar que es renovación y no emisión nueva; falta evidencia del tipo de operación')
+    codes = s.get('agent_codes')
+    if not codes or not all(taiico_agent(code) for code in codes):
+        raise ValueError('Envío automático exclusivo de T&M2 (007531)')
     override = db.get(SuraRenewalStatus, (record.id, s['start_date'], s['end_date']))
     if override and normalized(override.status) == 'cliente no tomara renovacion':
         raise ValueError('Cliente no tomará renovacion')
@@ -34,6 +37,8 @@ def delivery_eligibility(db, record):
     today=datetime.now(__import__('zoneinfo').ZoneInfo('America/Mexico_City')).date()
     validate_previous_term(confirmation, s['start_date'], today)
     link=db.get(SuraPolicyClient,record.id);c=link.client if link else None
+    if link and (not link.agent_codes or not all(taiico_agent(code) for code in link.agent_codes)):
+        raise ValueError('La clave vinculada no confirma T&M2 (007531)')
     if not c or link.issue or c.status=='inactive':raise ValueError('Cliente pendiente de confirmar')
     if not c.rfc or c.rfc!=e.get('rfc') or name_tokens(c.full_name)!=name_tokens(s['contractors'][0]):raise ValueError('Identidad del cliente cambió: revisar')
     today=datetime.now(__import__('zoneinfo').ZoneInfo('America/Mexico_City')).date()

@@ -12,9 +12,9 @@ import { exportToExcel } from '@/lib/utils/export';
 
 type Source = { filename: string; sha256: string; loaded_at: string };
 type Policy = { id: string; policy_key: string; office: string; branch: string; policy_number: string;
-    start_date: string; end_date: string; contractors: string[]; risk_types: string[]; agent_codes: string[];
+    start_date: string; end_date: string; contractors: string[]; risk_types: string[]; agent_codes: string[]; agent_names?: string[];
     statuses: string[]; line_count: number; duplicate_lines: number; warnings: string[]; source: Source;
-    pending_reason?: string; sent_at?: string; sent_to?: string[]; delivery_status?: string;
+    historical?: boolean; previous_agents?: string; pending_reason?: string; sent_at?: string; sent_to?: string[]; delivery_status?: string;
     document_folder_url?: string | null; client_id?: string | null; client_rfc?: string | null; client_email?: string | null; expediente_url?: string | null; client_issue?: string | null };
 type Detail = Policy & { common: Record<string, unknown>; varying: Record<string, unknown[]>;
     risk_details: Record<string, {common: Record<string, unknown>; varying: Record<string, unknown[]>}>;
@@ -28,9 +28,17 @@ export async function suraRequest<T>(path: string, init?: RequestInit): Promise<
     return payload as T;
 }
 
+const agentName = (row: Policy) => row.agent_names?.join(' · ') || 'Sin dato';
+const agentCode = (row: Policy) => row.agent_codes.filter(Boolean).join(' · ') || 'Sin dato';
+
 const columns: Column<Policy>[] = [
-    { header: 'Oficina / ramo / póliza', accessorKey: 'policy_key' },
+    { header: 'Oficina / ramo / póliza', accessorKey: 'policy_key', cell: row => <div>
+        {row.policy_key}
+        {row.historical && <div className="mt-1 text-xs font-medium text-amber-800">Histórico · sep 2025</div>}
+    </div> },
     { header: 'Contratante', accessorKey: row => row.contractors.join(' · ') },
+    { header: 'Agente', accessorKey: agentName, sortValue: agentName },
+    { header: 'Clave de agente', accessorKey: agentCode, sortValue: agentCode },
     { header: 'Tipos de riesgo', accessorKey: row => row.risk_types.join(' · ') },
     { header: 'Inicio vigencia', accessorKey: 'start_date' },
     { header: 'Fin vigencia', accessorKey: 'end_date' },
@@ -42,6 +50,7 @@ const columns: Column<Policy>[] = [
     { header: 'Expediente único', accessorKey: row => row.expediente_url ? 'Vinculado' : 'Pendiente',
         cell: row => row.expediente_url ? <a href={row.expediente_url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="text-blue-700 underline">Abrir expediente</a> : 'Pendiente' },
     { header: 'Documentación', accessorKey: row => row.document_folder_url ? 'Disponible' : '', cell: row => row.document_folder_url ? <a href={row.document_folder_url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="text-blue-700 underline">Abrir documentos</a> : '—' },
+    { header: 'Agente anterior', accessorKey: row => row.previous_agents || '—' },
     { header: 'Revisión', accessorKey: row => [...row.warnings, row.client_issue || ''].filter(Boolean).join(' · ') },
 ];
 
@@ -55,11 +64,13 @@ function EmissionContent({ view, startDate, endDate, canEditStatus = false, crea
     const isRenewals = view === 'renovaciones';
     const [rows, setRows] = useState<Policy[]>([]);
     const [processedRows, setProcessedRows] = useState<Policy[]>([]);
+    const [allDates, setAllDates] = useState(false);
     const [risk, setRisk] = useState('');
     const [risks, setRisks] = useState<string[]>([]);
     const [search, setSearch] = useState('');
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(true);
+    const [renewal, setRenewal] = useState<Policy | null>(null);
     const [detail, setDetail] = useState<Detail | null>(null);
     const [selectedId, setSelectedId] = useState('');
     const [latest, setLatest] = useState<{filename: string; applied_at: string} | null>(null);
@@ -69,14 +80,14 @@ function EmissionContent({ view, startDate, endDate, canEditStatus = false, crea
     useEffect(() => {
         const controller = new AbortController();
         const query = new URLSearchParams({ view });
-        if (startDate) query.set('start_date', startDate);
-        if (endDate) query.set('end_date', endDate);
+        if (!allDates && startDate) query.set('start_date', startDate);
+        if (!allDates && endDate) query.set('end_date', endDate);
         suraRequest<{rows: Policy[]; latest: typeof latest; excluded_date_policies: number; available_risks: string[]}>(`/policies?${query}`, { signal: controller.signal })
             .then(result => { setRows(result.rows); setRisks(result.available_risks || []); setLatest(result.latest); setExcludedDates(result.excluded_date_policies); })
             .catch(e => { if (!controller.signal.aborted) setError(e.message); })
             .finally(() => { if (!controller.signal.aborted) setBusy(false); });
         return () => controller.abort();
-    }, [view, startDate, endDate, refresh]);
+    }, [view, startDate, endDate, refresh, allDates]);
     useEffect(() => {
         if (!selectedId) return;
         const controller = new AbortController();
@@ -90,23 +101,33 @@ function EmissionContent({ view, startDate, endDate, canEditStatus = false, crea
         return () => element?.close();
     }, [selectedId]);
     const filtered = useMemo(() => rows.filter(row => (!risk || row.risk_types.includes(risk)) &&
-        `${row.policy_key} ${row.contractors.join(' ')} ${row.risk_types.join(' ')}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es'))), [rows, risk, search]);
+        `${row.policy_key} ${row.contractors.join(' ')} ${row.risk_types.join(' ')} ${isRenewals ? [agentName(row), agentCode(row), row.previous_agents].join(' ') : ''}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es'))), [rows, risk, search, isRenewals]);
+    function updateRenewalRow(policy: Policy, changes: Partial<Policy>) {
+        setRows(previous => previous.map(row => row.id === policy.id ? { ...row, ...changes } : row));
+    }
+
     async function saveRenewal(status: string | null, _documents: string | null, email: string | null) {
-        if (!detail) return;
-        await suraRequest(`/policies/${detail.id}/renewal-status`, {
+        if (!renewal) return;
+        await suraRequest(`/policies/${renewal.id}/renewal-status`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                ...(status && status !== detail.statuses[0] ? { status } : {}),
-                ...(email !== (detail.client_email || null) ? { email: email || '', client_id: detail.client_id } : {}),
-                start_date: detail.start_date, end_date: detail.end_date,
+                ...(status && status !== renewal.statuses[0] ? { status } : {}),
+                ...(email !== (renewal.client_email || null) ? { email: email || '', client_id: renewal.client_id } : {}),
+                start_date: renewal.start_date, end_date: renewal.end_date,
             }),
+        });
+        updateRenewalRow(renewal, {
+            ...(status && status !== renewal.statuses[0] ? { statuses: [status] } : {}),
+            client_email: email,
         });
         setRefresh(value => value + 1);
     }
-    const visibleColumns = isRenewals ? columns.filter(column => !['Expediente único', 'Motivo pendiente', 'Revisión'].includes(String(column.header))) : columns;
+    const hiddenColumns = isRenewals ? ['Expediente único', 'Motivo pendiente', 'Revisión'] : ['Agente', 'Clave de agente', 'Agente anterior'];
+    const visibleColumns = columns.filter(column => !hiddenColumns.includes(String(column.header)));
     function exportRows() {
         exportToExcel(processedRows.map(row => ({ 'Llave póliza': row.policy_key, 'Oficina': row.office,
             'Ramo': row.branch, 'Póliza': row.policy_number, 'Contratantes': row.contractors.join(' · '),
+            ...(isRenewals ? { 'Agente': agentName(row), 'Clave de agente': agentCode(row), 'Agente anterior': row.previous_agents || '', 'Histórico': row.historical ? 'Sí' : 'No' } : {}),
             'Tipos de riesgo': row.risk_types.join(' · '), 'Inicio vigencia': row.start_date,
             'Fin vigencia': row.end_date, 'Estatus reportados': row.statuses.join(' · '),
             'Motivo pendiente': row.pending_reason || '', 'Fecha de envío': row.sent_at || '', 'Enviado a': (row.sent_to || []).join(', '), 'RFC cliente': row.client_rfc || '', 'Expediente único': row.expediente_url || '', 'Archivo': row.source.filename })), `SURA-emision-${view}.xlsx`);
@@ -122,40 +143,61 @@ function EmissionContent({ view, startDate, endDate, canEditStatus = false, crea
         </>}
         {isRenewals && <>
         <div className="flex flex-none flex-wrap items-end gap-3 rounded-lg border border-gray-200 bg-white p-3 text-slate-900 shadow-sm">
-            {isRenewals && <DateRangeFilter compact initialStartDate={startDate} initialEndDate={endDate} startLabel="Fin Vigencia desde" endLabel="Fin Vigencia hasta" />}
+            {!allDates && <DateRangeFilter compact initialStartDate={startDate} initialEndDate={endDate} startLabel="Fin Vigencia desde" endLabel="Fin Vigencia hasta" />}
+            <button type="button" disabled={busy} aria-pressed={allDates} className="rounded-md border border-blue-200 px-3 py-2 text-sm font-medium text-blue-800" onClick={() => {
+                setBusy(true);
+                setError('');
+                setAllDates(value => !value);
+            }}>{allDates ? 'Volver al periodo' : 'Ver todas las vigencias'}</button>
             {isRenewals && <label className="text-sm">Ramo / tipo de riesgo<select disabled={!risks.length || busy} value={risk} onChange={e => setRisk(e.target.value)} className="mt-1 block rounded-md border border-slate-300 bg-white p-2"><option value="">{risks.length ? 'Todos los ramos' : 'Sin riesgos cargados'}</option>{risks.map(r => <option key={r} value={r}>{r === 'Home' ? 'Home · Casa' : r}</option>)}</select></label>}
-            <input aria-label="Buscar cliente o póliza" placeholder="Buscar cliente o póliza…" value={search} onChange={e => setSearch(e.target.value)} className="min-w-48 flex-1 rounded-md border border-slate-300 p-2 text-sm" />
+            <input aria-label="Buscar cliente, póliza, agente o clave" placeholder="Buscar cliente, póliza, agente o clave…" value={search} onChange={e => setSearch(e.target.value)} className="min-w-48 flex-1 rounded-md border border-slate-300 p-2 text-sm" />
             <button className="rounded-md bg-gray-100 px-3 py-2 text-sm" onClick={() => { setBusy(true); setError(''); setRefresh(n => n + 1); }} disabled={busy}>Actualizar</button>
         </div>
         <div className={`flex flex-none flex-wrap items-center justify-between gap-3 border-b pb-2 ${isRenewals ? 'text-white' : ''}`}>
             <div className="flex items-center gap-4">
                 <span className="border-b-2 px-2 py-1.5 text-sm font-medium">{isRenewals ? 'SURA Renovaciones' : 'Cartera SURA'}</span>
-                <span className="text-sm opacity-80">{processedRows.length} pólizas</span>
+                <span className="text-sm opacity-80">{processedRows.length} pólizas{allDates ? ' · Todas las vigencias' : ''}</span>
             </div>
             {exportButton}
         </div>
         </>}
         {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-700">{error}</p>}
-        {!!excludedDates && !busy && <p className="text-sm text-amber-800">{excludedDates} pólizas sin una vigencia válida requieren revisión en Cartera y no se incluyen en esta lista.</p>}
+        {isRenewals && !busy && filtered.some(row => row.historical) && <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            Las filas marcadas como históricas provienen del reporte de septiembre de 2025. Confirma la vigencia antes de gestionar la renovación.
+        </p>}
+        {!!excludedDates && !busy && <p className="rounded-md bg-amber-50 px-3 py-1 text-sm text-amber-900">{excludedDates} pólizas sin una vigencia válida requieren revisión en Cartera y no se incluyen en esta lista.</p>}
         {busy ? <PlautoLoading compact label="Cargando reporte de emisión…" /> : !error && <>
 
             {!rows.length && <p className="rounded-lg bg-white p-3 text-sm text-slate-600">{latest ? 'No hay pólizas con fin de vigencia en el periodo seleccionado.' : 'Todavía no hay un reporte aplicado. Cárgalo desde Carga de bases → SURA.'}</p>}
-            <div className="min-h-48 flex-1 overflow-auto rounded-lg border border-gray-200 bg-white text-slate-900"><DataTable filterMode="multi-select" data={filtered} columns={visibleColumns} pageSize={50} onProcessedDataChange={setProcessedRows} onRowClick={row => { setDetail(null); setSelectedId(row.id); }} /></div>
+            <div className="min-h-48 flex-1 overflow-auto rounded-lg border border-gray-200 bg-white text-slate-900"><DataTable filterMode="multi-select" data={filtered} columns={visibleColumns} pageSize={50} onProcessedDataChange={setProcessedRows} onRowClick={row => {
+                if (isRenewals) {
+                    setRenewal(row);
+                    return;
+                }
+                setDetail(null);
+                setSelectedId(row.id);
+            }} /></div>
         </>}
         {!isRenewals && creating && onCloseCreate && <SuraNewRecord onClose={onCloseCreate} onSaved={() => { onCloseCreate(); setBusy(true); setError(''); setRefresh(n => n + 1); }} />}
-        {isRenewals && selectedId && detail && <EditStatusModal
-            key={detail.id} isOpen onClose={() => setSelectedId('')} onSave={saveRenewal}
+        {isRenewals && renewal && <EditStatusModal
+            key={renewal.id} isOpen onClose={() => setRenewal(null)} onSave={saveRenewal}
             readOnly={!canEditStatus} documentReadOnly
-            currentStatus={detail.statuses[0]} currentExpediente={detail.document_folder_url} currentEmail={detail.client_email}
-            policyNumber={detail.policy_key} insurer="SURA" type="ALL" clientName={detail.contractors.join(' · ')} endDate={detail.end_date}
-            onFolderLinked={() => {}} onEmailSent={async () => { setRefresh(value => value + 1); }}
+            currentStatus={renewal.statuses[0]} currentExpediente={renewal.document_folder_url} currentEmail={renewal.client_email}
+            policyNumber={renewal.policy_key} insurer="SURA" type="ALL" clientName={renewal.contractors.join(' · ')} endDate={renewal.end_date}
+            suraFolder={renewal.client_id && renewal.client_rfc?.trim() ? {
+                sura_policy_id: renewal.id, start_date: renewal.start_date, client_id: renewal.client_id,
+            } : undefined}
+            onFolderLinked={url => {
+                updateRenewalRow(renewal, { document_folder_url: url });
+                setRefresh(value => value + 1);
+            }}
+            onEmailSent={async () => { setRefresh(value => value + 1); }}
             prepareMailDraft={(target, email) => prepareRenewalMail({
-                insurer: 'SURA', type: 'ALL', policy_number: detail.policy_key, sura_policy_id: detail.id,
-                start_date: detail.start_date, end_date: detail.end_date, target,
+                insurer: 'SURA', type: 'ALL', policy_number: renewal.policy_key, sura_policy_id: renewal.id,
+                start_date: renewal.start_date, end_date: renewal.end_date, target,
                 ...(target === 'client' && email.trim() ? { contact_email: email.trim() } : {}),
             })}
         />}
-        {isRenewals && selectedId && !detail && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><div role="dialog" aria-modal="true" aria-label="Cargando póliza" className="w-full max-w-md rounded-lg bg-white p-6 text-slate-900"><p role="status">Cargando póliza…</p><button className="mt-4 rounded border px-3 py-2" onClick={() => setSelectedId('')}>Cancelar</button></div></div>}
         {!isRenewals && selectedId && <dialog ref={dialog} aria-label="Detalle del reporte SURA" className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto bg-transparent p-4 backdrop:bg-slate-950/50" onCancel={() => setSelectedId('')}>
             <div className="mx-auto max-w-6xl space-y-4 rounded-xl bg-white p-5">
                 <button autoFocus className="rounded border px-3 py-2" onClick={() => setSelectedId('')}>Cerrar detalle</button>

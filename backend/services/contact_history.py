@@ -24,7 +24,7 @@ class ManualContact(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     request_id: UUID
     client_id: str = Field(min_length=1, max_length=36)
-    policy: str = Field(min_length=1, max_length=100)
+    policy: str = Field(default="", max_length=100)
     occurred_at: datetime
     channel: Literal['Llamada', 'WhatsApp', 'Correo electrónico', 'Otro']
     direction: Literal['Entrante', 'Saliente']
@@ -105,8 +105,17 @@ def timeline(db, allowed, profile=None, *, include_general=False):
     yield from events(db,allowed,profile,include_general)
     from services.contact_whatsapp import events as whatsapp_events
     yield from whatsapp_events(db,allowed,profile,include_general)
+    if profile:
+        from services.external_mcp.muse import events as muse_events
+        yield from muse_events(db,allowed,profile,include_general)
+    if include_general:
+        clients = {i['client_id']:dict(i,policy='',branch='') for i in allowed.values()}
+        for event in db.query(ContactEvent).filter_by(source='Manual',policy_number='',branch='').filter(
+                ContactEvent.client_id.in_(list(clients))).yield_per(250):
+            yield view(clients[event.client_id], event.id, event.occurred_at, event.username, event.source,
+                       {**event.details, 'recorded_at':event.recorded_at.replace(tzinfo=timezone.utc).isoformat()})
     yield from collection_events(db, allowed)
-    for event in db.query(ContactEvent).filter(ContactEvent.source.notin_(['Gmail','WhatsApp']),ContactEvent.policy_number.in_(list(allowed))).yield_per(250):
+    for event in db.query(ContactEvent).filter(ContactEvent.source.notin_(['Gmail','WhatsApp','Muse']),ContactEvent.policy_number.in_(list(allowed))).yield_per(250):
         item = allowed[event.policy_number]
         if event.client_id == item['client_id'] and event.branch == item['branch']:
             yield view(item, event.id, event.occurred_at, event.username, event.source,
@@ -134,7 +143,7 @@ def policies(client_id: str = '', policy: str = '', q: str = Query('', max_lengt
 def history(client_id: str = '', policy: str = '', q: str = Query('', max_length=200),
             area: str = '', channel: str = '', direction: str = '', username: str = '', source: str = '', event_id: str = '',
             start: date | None = None, end: date | None = None,
-            cursor: str = Query('', max_length=140), profile=Depends(current_access_profile)):
+            awaiting_reply: bool = False, cursor: str = Query('', max_length=180), profile=Depends(current_access_profile)):
     with SessionLocal() as db:
         allowed = eligible(db, profile, client_id, policy)
         if (client_id or policy) and not allowed:
@@ -143,7 +152,21 @@ def history(client_id: str = '', policy: str = '', q: str = Query('', max_length
             raise HTTPException(422, 'La fecha inicial debe ser anterior o igual a la final.')
         rows = []
         all_rows = list(timeline(db, allowed, profile, include_general=not policy))
-        for row in all_rows:
+        candidates = all_rows
+        if awaiting_reply:
+            # Evaluate before applying display filters, including earlier pages and other channels.
+            history_rows = all_rows
+            if policy:
+                scoped = eligible(db, profile, next(iter(allowed.values()))['client_id'])
+                history_rows = list(timeline(db, scoped, profile, include_general=True))
+            states = {}
+            if profile.can_read('pendientes'):
+                from services.contact_cases import attach_links
+                attach_links(db, profile, history_rows, reply_states=states)
+            candidates = waiting_clients(history_rows, states)
+        for row in candidates:
+            if policy and row['policy'] != policy:
+                continue
             if event_id and row["id"]!=event_id:
                 continue
             if any(value and row[key] != value for key, value in
@@ -160,6 +183,9 @@ def history(client_id: str = '', policy: str = '', q: str = Query('', max_length
         rows.sort(key=sort_key, reverse=True)
         first = next(iter(allowed.values()), None)
         page = [r for r in rows if not cursor or sort_key(r) < cursor]
+        if profile.can_read('pendientes'):
+            from services.contact_cases import attach_links
+            attach_links(db,profile,page[:40])
         client = None
         if first and (client_id or policy):
             scoped = eligible(db, profile, first['client_id']) if policy else allowed
@@ -191,7 +217,33 @@ def attach_analysis(db, profile, all_rows, page):
 
 
 def sort_key(row):
-    return datetime.fromisoformat(row['occurred_at'] or row['recorded_at']).isoformat(timespec='microseconds') + '/' + row['id']
+    # Keep undated Excel notes below dated events. Break ties with ingestion time, then ID.
+    occurred = row.get('occurred_at')
+    recorded = row.get('recorded_at') or occurred
+    def stamp(value):
+        return datetime.fromisoformat(value).astimezone(timezone.utc).isoformat(timespec='microseconds')
+    return ('1' if occurred else '0') + stamp(occurred or recorded) + '/' + stamp(recorded) + '/' + row['id']
+
+
+def waiting_clients(rows, states):
+    latest = {}
+    waiting = {}
+    for row in sorted(rows, key=sort_key, reverse=True):
+        cid = row['client_id']
+        statuses = states.get(row['id'], set())
+        if statuses & {'pending', 'in_progress'}:
+            waiting.setdefault(cid, dict(row, waiting_reason='Seguimiento abierto'))
+        if not row.get('occurred_at') or row['direction'] not in ('Entrante', 'Saliente'):
+            continue
+        if row['direction']=='Saliente' and (row.get('delivery')=='failed' or row.get('outcome')=='Fallido'):
+            continue
+        latest.setdefault(cid, row)
+    for cid, row in latest.items():
+        if row['direction']!='Entrante' or states.get(row['id']):
+            continue
+        if cid not in waiting or sort_key(row)>sort_key(waiting[cid]):
+            waiting[cid] = dict(row, waiting_reason='Sin respuesta registrada')
+    return list(waiting.values())
 
 
 @router.post('/manual')
@@ -206,7 +258,12 @@ def manual(payload: ManualContact, profile=Depends(current_access_profile)):
     key = 'manual:' + str(payload.request_id)
     digest = sha256(payload.model_dump_json(exclude_none=True).encode()).hexdigest()
     with SessionLocal() as db:
-        item = eligible(db, profile, payload.client_id, payload.policy).get(payload.policy)
+        allowed = eligible(db, profile, payload.client_id, payload.policy)
+        item = allowed.get(payload.policy)
+        if not payload.policy and allowed:
+            if payload.follow_intent:
+                raise HTTPException(422, 'Selecciona una póliza para este seguimiento.')
+            item = dict(next(iter(allowed.values())), policy='', branch='')
         if not item:
             raise HTTPException(404, 'Expediente fuera del alcance del piloto.')
         details = payload.model_dump(exclude={'request_id', 'client_id', 'policy', 'occurred_at', 'follow_intent', 'follow_due'})

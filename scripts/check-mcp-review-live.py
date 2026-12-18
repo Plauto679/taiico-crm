@@ -18,8 +18,8 @@ from openpyxl import load_workbook
 ROOT = Path(__file__).resolve().parents[1]
 BASE = 'https://taiico-crm.com/api/external'
 ORIGIN = 'https://taiico-crm.com'
-CLIENT = 'taiico-chatgpt-pilot'
-CALLBACK = 'https://chatgpt.com/connector_platform_oauth_redirect'
+CLIENT = 'taiico-chatgpt-directory'
+CALLBACK = 'https://chatgpt.com/connector/oauth/Ak8DQoaZiR3V'
 RESOURCE = BASE + '/mcp'
 SCOPES = 'profile:read policies:read renewals:read receivables:read pending:read'
 rows = list(load_workbook(ROOT / '.runtime/mcp/review/users.xlsx', read_only=True).active.values)
@@ -48,8 +48,9 @@ def authorize(http, scopes):
     response = http.post(BASE + '/authorize', headers={'Origin': ORIGIN}, data={
         'tx': tx, 'username': account['Usuario'], 'password': account['Password'],
         'decision': 'allow', 'approved_scope': scopes.split()})
-    check('login_and_consent', response.status_code == 303, http_status=response.status_code)
-    location = response.headers['location']
+    import html
+    check('login_and_consent', response.status_code == 200 and 'Continuar a ChatGPT' in response.text, http_status=response.status_code)
+    location = html.unescape(re.search(r'href="([^"]+)"', response.text).group(1))
     returned = parse_qs(urlsplit(location).query)
     check('callback_and_state', location.split('?')[0] == CALLBACK and returned.get('state') == [state])
     response = http.post(BASE + '/token', data={'client_id': CLIENT, 'grant_type': 'authorization_code',
@@ -104,7 +105,7 @@ try:
         first = call(http, token, 'list_policies', {'limit': 2})
         second = call(http, token, 'list_policies', {'limit': 2, 'cursor': first['meta']['next_cursor']})
         check('pagination_no_overlap', not {x['id'] for x in first['data']} & {x['id'] for x in second['data']})
-        for name in ['propose_contact_update', 'charge_card', 'read_passwords']:
+        for name in ['propose_contact_update', 'charge_card', 'read_passwords', 'create_pending_item', 'add_receivable_follow_up', 'get_receivable_follow_ups']:
             denied = rpc(http, token, 'tools/call', {'name': name, 'arguments': {}})
             check('unavailable_' + name, denied.json().get('error', {}).get('code') == -32602)
         renewed = http.post(BASE + '/token', data={'client_id': CLIENT, 'grant_type': 'refresh_token',

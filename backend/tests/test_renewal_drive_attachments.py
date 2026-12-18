@@ -81,6 +81,15 @@ class RenewalDriveAttachmentTests(unittest.TestCase):
         )
         self.assertIsNone(drive_file_id_from_url("https://example.com/open?id=folder_123-ABC"))
 
+    def test_trashed_or_mismatched_folder_blocks_before_download(self):
+        service = FakeDriveService([])
+        for fields, error in [({"trashed": True}, "papelera"),
+                              ({"name": "2026-10-01 Renovacion póliza 1234 2026 - 2027"}, "1234")]:
+            service.resource.get = lambda **kwargs: FakeRequest({"mimeType": DRIVE_FOLDER_MIME_TYPE, **fields})
+            with self.assertRaisesRegex(DriveAttachmentError, error):
+                drive_folder_attachments("https://drive.google.com/open?id=folder-id",
+                                         service=service, expected_policy="4567")
+
     def test_every_direct_file_is_returned_as_an_attachment(self):
         items = [
             {"id": "one", "name": "Carátula.pdf", "mimeType": "application/pdf", "size": "4"},

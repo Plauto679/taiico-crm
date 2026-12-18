@@ -16,10 +16,10 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field, StrictBool
 
 from database import Client, ClientContact, ContactEvent, Policy, SessionLocal, SuraPolicyClient
-from services import mail_configuration, whatsapp_channel as channel
+from services import mail_configuration, whatsapp_channel as channel, renewal_whatsapp
 from services.auth import get_access_profile
 from services.authorization import current_access_profile
-from services.contact_scope import authorize, eligible
+from services.contact_scope import authorize, eligible, referenced_policy, branch_conflict
 from services.collection_follow_ups import events_query
 
 router = APIRouter(tags=['WhatsApp de Contacto'])
@@ -117,28 +117,43 @@ async def receive(request: Request, background: BackgroundTasks):
     return {'ok':True}
 
 
-def resolve(db, profile, number):
+def phone_scope(db, profile, number):
+    """Return only the authorized portfolio for a unique registered primary phone."""
     if not re.fullmatch(r'[1-9][0-9]{7,14}',number):
-        return None
+        return 'excluded',{}
     if number.startswith('52') and not re.fullmatch(r'521?[0-9]{10}',number):
-        return None
+        return 'excluded',{}
     number = identity(number)
     if not number:
-        return None
+        return 'excluded',{}
     ids = {cid for cid,value in db.query(Client.id, Client.phone) if identity(value)==number}
-    if len(ids)!=1:
-        return None
+    if len(ids)>1:
+        return 'ambiguous',{}
+    if not ids:
+        return 'excluded',{}
     cid = next(iter(ids))
     for other, tel, wa in db.query(ClientContact.client_id,ClientContact.phone,ClientContact.whatsapp):
         if other!=cid and number in (identity(tel),identity(wa)):
-            return None
+            return 'ambiguous',{}
     scoped = eligible(db,profile,cid)
-    if not scoped or db.query(SuraPolicyClient).filter_by(client_id=cid).first():
+    if not scoped:
+        return 'excluded',{}
+    mixed=bool(db.query(SuraPolicyClient).filter_by(client_id=cid).first()) or any(
+        n not in scoped for n, in db.query(Policy.policy_number).filter_by(client_id=cid))
+    return ('policy_required' if mixed else 'eligible'),scoped
+
+
+def resolve(db, profile, number, text=''):
+    status,scoped=phone_scope(db,profile,number)
+    if not scoped:
         return None
-    if any(n not in scoped for n, in db.query(Policy.policy_number).filter_by(client_id=cid)):
+    mixed=status=='policy_required'
+    number=referenced_policy(text,scoped,mixed)
+    if number is None:
         return None
-    item = next(iter(scoped.values()))
-    return item if len(scoped)==1 else dict(item,policy='',branch='')
+    if number:
+        return None if branch_conflict(text,scoped[number]) else scoped[number]
+    return dict(next(iter(scoped.values())),policy='',branch='')
 
 
 def encrypt(data):
@@ -172,15 +187,33 @@ def media_bytes(c, media):
     return bytes(data)
 
 
+def reception_probe(c, msg):
+    """A short-lived test after signature, account, line and allowlist checks."""
+    if not c['test_mode'] or msg.get('type') != 'text':
+        return False
+    path = ROOT / 'probe.json'
+    if not path.is_file():
+        return False
+    probe = json.loads(path.read_text())
+    stamp = int(msg.get('timestamp', 0))
+    if not probe['start'] <= stamp <= probe['end']:
+        return False
+    text = str(msg.get('text', {}).get('body', '')).strip().casefold()
+    key = digest(c['phone_id'] + '|' + identity(msg['from']) + '|' + text)
+    if not hmac.compare_digest(key, probe['digest']):
+        return False
+    if 'received' not in probe:
+        channel.write_json(path, {'start':probe['start'], 'end':probe['end'], 'digest':key,
+                                  'received':datetime.now(timezone.utc).isoformat()})
+    return True
+
+
 def ingest(db, c, profile, msg):
     mid, number = msg.get('id'), msg.get('from','')
-    if not mid or not allowed_test(c,number):
+    if not mid or not allowed_test(c,number) or reception_probe(c,msg):
         return
     key = 'wa:'+digest(c['phone_id']+'|'+mid)
     if db.get(ContactEvent,key):
-        return
-    item = resolve(db,profile,number)
-    if not item:
         return
     when = datetime.fromtimestamp(int(msg['timestamp']),timezone.utc).replace(tzinfo=None)
     kind = msg.get('type','')
@@ -190,6 +223,17 @@ def ingest(db, c, profile, msg):
         text = (data.get('button_reply') or data.get('list_reply') or {}).get('title','')
     if kind not in MEDIA and not text:
         return
+    item=resolve(db,profile,number,text)
+    if not item:
+        return
+    owner=''
+    if kind=='text' and item['policy']:
+        from services.ai_observation import latest, permitted
+        cfg=latest(db)
+        if (cfg and cfg.settings['mode']=='acciones' and cfg.settings.get('assign_whatsapp')
+                and cfg.username==profile.username and permitted(profile) and profile.can_operate('pendientes')
+                and when>=cfg.created_at.replace(microsecond=0)):
+            owner=profile.username
     details = dict(channel='WhatsApp',area='Atención',direction='Entrante',outcome='Recibido',
                    reason=MEDIA.get(kind,'Mensaje de WhatsApp'),notes=text,sender='+'+number,
                    recipient=c['sender'],thread_id=digest(c['phone_id']+':'+identity(number)),
@@ -202,7 +246,7 @@ def ingest(db, c, profile, msg):
             details.update(media=True,attachments=[data.get('filename') or MEDIA[kind]])
         else:
             details['outcome']='Adjunto no disponible o mayor a 25 MB'
-    db.add(ContactEvent(id=key,username='',source='WhatsApp',client_id=item['client_id'],
+    db.add(ContactEvent(id=key,username=owner,source='WhatsApp',client_id=item['client_id'],
                         policy_number=item['policy'],branch=item['branch'],occurred_at=when,
                         fingerprint=digest(mid),details=encrypt(details)))
     db.commit()
@@ -252,6 +296,9 @@ def receipt(db,c,info):
         previous = details.get('delivery')
         if not previous or list(STATES).index(state)>list(STATES).index(previous):
             details.update(delivery=state,outcome=STATES[state])
+            if details.get('service_task'):
+                from services.policy_self_service import receipt as policy_receipt
+                policy_receipt(db,event,details,state)
             event.details=encrypt(details)
             db.commit()
         return
@@ -282,17 +329,21 @@ def process(payload,c):
             authorize(profile,True)
             with LOCK, SessionLocal() as db:
                 for msg in value.get('messages',[]):
+                    if renewal_whatsapp.active():
+                        renewal_whatsapp.opt_out(db, msg)
                     key=ingest(db,c,profile,msg)
                     if key:
                         audio.append(key)
                 for info in value.get('statuses',[]):
-                    receipt(db,c,info)
+                    if not renewal_whatsapp.receipt(db, info):
+                        receipt(db,c,info)
     return audio
 
 
 def events(db,allowed,profile,include_general):
     if not profile:
         return
+    c=config()
     by_client={item['client_id']:item for item in allowed.values()}
     from services.contact_history import view
     for event in db.query(ContactEvent).filter_by(source='WhatsApp').filter(
@@ -302,7 +353,8 @@ def events(db,allowed,profile,include_general):
             item=dict(by_client[event.client_id],policy='',branch='')
         if item and item['client_id']==event.client_id and item['branch']==event.branch:
             d=decode(event)
-            d.pop('line',None)
+            line=d.pop('line',None)
+            d['can_reply']=bool(c['enabled'] and not missing(c) and line==c['phone_id'])
             yield view(item,event.id,event.occurred_at,event.username,'WhatsApp',
                        dict(d,recorded_at=event.recorded_at.replace(tzinfo=timezone.utc).isoformat(),
                             mine=event.username==profile.username))
@@ -381,7 +433,9 @@ def reply(key:str,payload:Reply,profile=Depends(current_access_profile)):
         if missing(c) or not c['enabled'] or incoming['line']!=c['phone_id']:
             raise HTTPException(409,'La línea no está habilitada para responder.')
         number=incoming['sender'][1:]
-        item=resolve(db,profile,number)
+        item=resolve(db,profile,number,incoming.get('notes',''))
+        if item and item['policy']!=event.policy_number:
+            raise HTTPException(403,'Revisa la póliza vinculada.')
         if not allowed_test(c,number) or not item or item['client_id']!=event.client_id:
             raise HTTPException(403,'Revisa el número registrado y el alcance de la cartera.')
         now=datetime.now(timezone.utc).replace(tzinfo=None)
@@ -406,7 +460,7 @@ def reply(key:str,payload:Reply,profile=Depends(current_access_profile)):
                          outcome='Aceptado por proveedor',notes=payload.text,sender=c['sender'],recipient='+'+number,
                          thread_id=incoming['thread_id'],line=c['phone_id'],consent=True,reply_to=key)
             db.add(ContactEvent(id='wa:'+digest(c['phone_id']+'|'+mid),source='WhatsApp',
-                username=profile.username,client_id=event.client_id,policy_number=item['policy'],branch=item['branch'],
+                username=profile.username,client_id=event.client_id,policy_number=event.policy_number,branch=event.branch,
                 occurred_at=now,fingerprint=digest(mid),details=encrypt(details)))
             db.commit()
         except HTTPException:

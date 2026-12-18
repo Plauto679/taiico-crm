@@ -2,29 +2,54 @@
 from datetime import date
 from types import SimpleNamespace
 from fastapi import HTTPException
-from database import SuraPolicyClient, SuraRenewalStatus, Prospector, SuraDocumentRecord
+from database import SuraRenewalFolder, SuraPolicyClient, SuraRenewalStatus, Prospector, SuraDocumentRecord
 from services.agent_scope import require_insurer_access
 
 
 def policy_for(db, policy_id, profile, start_date, end_date, client_id=None):
-    from services.sura_emision import applied_loads, policies_from, allowed
-    from services.sura_document_registry import with_documents
+    from services.sura_emision import applied_loads, policies_from, allowed, portfolio_view
     require_insurer_access(profile, 'SURA')
-    row = with_documents(db, policies_from(applied_loads(db))).get(policy_id)
+    row = portfolio_view(db, policies_from(applied_loads(db)), profile, policy_id).get(policy_id)
     if not row or not allowed(profile, row):
         raise HTTPException(404, 'Póliza SURA no encontrada')
     if (row['start_date'], row['end_date']) != (start_date, end_date):
-        raise HTTPException(409, 'La vigencia cambió. Vuelve a preparar el correo')
+        raise HTTPException(409, 'La vigencia cambió. Actualiza la póliza')
     link = db.get(SuraPolicyClient, policy_id)
     client = link.client if link and not link.issue else None
     if not client or client.status == 'inactive':
-        raise HTTPException(409, 'Vincula un cliente válido a esta póliza antes de preparar el correo')
+        raise HTTPException(409, 'Vincula un cliente válido a esta póliza antes de continuar')
     if client_id and client.id != client_id:
-        raise HTTPException(409, 'El cliente vinculado cambió. Vuelve a preparar el correo')
+        raise HTTPException(409, 'El cliente vinculado cambió. Actualiza la póliza')
+    url = (row.get('document_folder_url') or '').strip()
+    if not url:
+        folder = db.get(SuraRenewalFolder, (policy_id, start_date, end_date, client.id))
+        url = folder.url if folder else ''
     return SimpleNamespace(id=policy_id, sura_emission=True, summary=row, client=client, client_id=client.id,
         insurer_id='sura', product=None, policy_number=row['policy_key'],
-        document_link=row.get('document_folder_url') or '',
+        document_link=url,
         effective_start_date=date.fromisoformat(start_date), effective_end_date=date.fromisoformat(end_date))
+
+
+def agent_contact(policy):
+    from services.agentes import load_agents_directory
+    from services.metlife_agent_directory import normalize_agent_match_key
+
+    codes = {normalize_agent_match_key(code) for code in policy.summary.get('agent_codes', [])}
+    if len(codes) != 1 or not all(codes):
+        raise HTTPException(422, 'La póliza no tiene una clave de agente única. Revisa la asignación en SURA.')
+    code = codes.pop()
+    try:
+        agents = load_agents_directory()['agents']
+    except Exception as exc:
+        raise HTTPException(502, 'No se pudo consultar el directorio de agentes. Vuelve a intentarlo.') from exc
+    matches = [a for a in agents if a['promotoria'].strip().upper() == 'SURA'
+               and normalize_agent_match_key(a['clave_definitiva']) == code]
+    if len(matches) != 1:
+        raise HTTPException(422, 'Revisa la clave definitiva en Agentes. Se necesita una única coincidencia en SURA.')
+    agent = matches[0]
+    if not agent['recibir_comunicaciones']:
+        raise HTTPException(422, 'El agente tiene desactivadas las comunicaciones.')
+    return {'code': agent['clave_definitiva'], 'name': agent['nombre'], 'email': agent['correo_personal']}
 
 
 def prospectors(db, policy):
@@ -56,7 +81,7 @@ def prospectors(db, policy):
 
 def mark_sent(db, policy, target, username, recipients):
     from datetime import datetime
-    status = 'Enviado al prospectador' if target == 'prospector' else 'Enviada Manual'
+    status = {'agent': 'Enviado al agente', 'prospector': 'Enviado al prospectador', 'client': 'Enviada Manual'}[target]
     key = (policy.id, policy.summary['start_date'], policy.summary['end_date'])
     override = db.get(SuraRenewalStatus, key)
     if override is None:

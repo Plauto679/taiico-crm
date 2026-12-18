@@ -6,11 +6,11 @@ import { ClipboardList, ExternalLink, Plus, X } from 'lucide-react';
 import { fetchFromApi } from '@/lib/api';
 import { getQuoteConfig } from '@/modules/cotizaciones/service';
 
-type Evidence={id:string;client_id:string;policy:string;next_step?:string;analysis?:{
+type Evidence={linked_tasks?:Pick<Task,'id'|'title'>[];source?:string;occurred_at?:string|null;id:string;client_id:string;policy:string;next_step?:string;analysis?:{
   id:string;decision?:string;result:{suggestions:{intent:string;operation:string}[]}}};
 type Task={
   id:string;name:string;client_id:string;branch:string;policy:string;status:string;owner:string;
-  revision:number;due:string|null;intent:string;module:string;title:string;context:string;
+  grant_until?:string;policy_service?:boolean;revision:number;due:string|null;intent:string;module:string;title:string;context:string;
   reference:string;quote_id?:string;opportunity_id?:string;events:string[];can_write:boolean;can_convert:boolean;
   history:{actor:string;note:string;at:string;automatic?:boolean;status?:string;owner?:string;due?:string}[];
 };
@@ -55,6 +55,46 @@ function Convert({task,refresh}:{task:Task;refresh:Refresh}){
       <button className={btn} disabled={busy}>Registrar cotización y oportunidad</button>
     </form>}
     {error&&<p role="alert" className="text-red-700">{error}</p>}
+  </div>;
+}
+
+function PolicyService({task,refresh}:{task:Task;refresh:Refresh}){
+  const [check,setCheck]=useState<{enabled:boolean;binding:string;ending:string}>();
+  const [verified,verify]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const path='/contact-cases/'+task.id+'/self-service';
+  const preview=path+'?revision='+task.revision;
+  async function run(mode:'check'|'approve'|'revoke'){
+    setBusy(true);setError('');
+    try{
+      if(mode==='check'){
+        verify(false);setCheck(undefined);
+        setCheck(await fetchFromApi<{enabled:boolean;binding:string;ending:string}>(preview));
+      }else{
+        await command(path+(mode==='revoke'?'/revoke':''),mode==='revoke'?{revision:task.revision}:
+          {revision:task.revision,binding:check?.binding,verified});
+        refresh(mode==='revoke'?'Validación revocada.':'Validación registrada. El cierre requiere confirmación de entrega.');
+      }
+    }catch(e){setError(message(e).replace(/^API Error: /,''));}
+    finally{setBusy(false);}
+  }
+  return <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+    <h4 className="font-semibold">Autoservicio de póliza por WhatsApp</h4>
+    {task.grant_until&&<div>Validación hasta {new Date(task.grant_until).toLocaleString('es-MX',{timeZone:'America/Mexico_City'})} CDMX
+      <button className={link+' ml-2'} disabled={busy} onClick={()=>run('revoke')}>Revocar validación</button></div>}
+    {task.status==='pending'&&<button className={link} disabled={busy} onClick={()=>run('check')}>{busy?'Verificando…':'Comprobar requisitos sin enviar'}</button>}
+    {error&&<p role="alert" className="text-amber-900">{error}</p>}
+    {check&&<>
+      <p>El contratante y la vigencia coinciden. WhatsApp terminado en {check.ending}.</p>
+      <a className={link} href={'/api'+preview+'&download='+encodeURIComponent(check.binding)} download>Revisar el PDF seleccionado</a>
+      {!check.enabled?<p>Envíos de autoservicio desactivados.</p>:<>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={verified} onChange={e=>verify(e.target.checked)}/>
+          Verifiqué la identidad del contratante por un medio independiente, su consentimiento, el número y el PDF de esta vigencia.</label>
+        <p>La validación permite enviar esta copia ahora y atender nuevas solicitudes idénticas por 24 horas.</p>
+        <button className={btn} disabled={busy||!verified} onClick={()=>run('approve')}>Validar y autorizar el envío por WhatsApp</button>
+      </>}
+    </>}
   </div>;
 }
 
@@ -139,20 +179,42 @@ export function ContactTasks({module='pendientes',row,taskId=''}:{module?:string
   const [q,search]=useState('');
   const params=new URLSearchParams({module,task_id:taskId,...(row?{client_id:row.client_id,policy:row.policy,event_id:row.id}:{})}).toString();
   function refresh(msg:string){setError('');setNotice(msg);setRevision(n=>n+1);}
+  const watch=row?.source==='WhatsApp'||row?.source==='Gmail';
+  const stamp=row?.occurred_at;
   useEffect(()=>{
     const abort=new AbortController();
-    fetchFromApi<Inbox>('/contact-cases?'+params,{signal:abort.signal}).then(v=>{if(!abort.signal.aborted)setData(v);})
-      .catch(e=>{if(!abort.signal.aborted){setData(undefined);setError(message(e));}});
-    return ()=>abort.abort();
-  },[params,revision]);
+    let timer:ReturnType<typeof setTimeout>;
+    let retries=0, checks=0;
+    async function load(){
+      try{
+        const result=await fetchFromApi<Inbox>('/contact-cases?'+params,{signal:abort.signal});
+        if(abort.signal.aborted)return;
+        setData(result);
+        setError('');
+        if(watch&&stamp&&!result.items.length&&Date.now()-Date.parse(stamp)<120000&&checks++<4)
+          timer=setTimeout(load,5000);
+      }catch(e){
+        if(abort.signal.aborted)return;
+        const status=(e as {status?:number}).status;
+        if((e instanceof TypeError||[502,503,504].includes(status||0))&&retries<3){
+          timer=setTimeout(load,1000*2**retries++);
+          return;
+        }
+        setData(undefined);
+        setError(status===403?'Sin acceso a Pendientes.':'No se pudo consultar el detalle de los pendientes.');
+      }
+    }
+    void load();
+    return ()=>{abort.abort();clearTimeout(timer);};
+  },[params,revision,stamp,watch]);
   const filtered=data?.items.filter(t=>(filter==='all'||(filter==='closed')===closed(t))&&
     [t.title,t.name,t.policy,t.owner,t.reference,t.context].join(' ').toLowerCase().includes(q.toLowerCase()));
   return <div className="space-y-3 text-sm text-slate-800">
     {error&&<p role="alert" className="text-red-700">{error} <button className={link} onClick={()=>refresh('')}>Reintentar</button></p>}
     {notice&&<p role="status" className="rounded-lg bg-emerald-50 p-2 text-emerald-900">{notice}</p>}
     {!data&&!error&&<p>Consultando pendientes…</p>}
-    {row&&filtered?.map(t=><Link key={t.id} className={link+' mr-3'} href={'/pendientes?contacto='+encodeURIComponent(t.id)}>Ver en Pendientes · {t.title} <ExternalLink size={14}/></Link>)}
-    {data&&row&&Object.keys(data.intents).length>0&&<NewTask row={row} intents={data.intents} refresh={refresh}/>}
+    {row&&(filtered??row.linked_tasks)?.map(t=><Link key={t.id} className={link+' mr-3'} href={'/pendientes?contacto='+encodeURIComponent(t.id)}>Ver en Pendientes · {t.title} <ExternalLink size={14}/></Link>)}
+    {data&&row?.policy&&Object.keys(data.intents).length>0&&<NewTask row={row} intents={data.intents} refresh={refresh}/>}
     {!row&&data&&<div className="flex flex-wrap items-center gap-2">
       <input className={field+' flex-1 basis-48'} placeholder="Cliente, póliza, asunto o responsable" aria-label="Buscar pendientes" value={q} onChange={e=>search(e.target.value)}/>
       <select aria-label="Estado" className="mt-1 rounded-lg border border-slate-300 p-2" value={filter} onChange={e=>setFilter(e.target.value)}>
@@ -162,7 +224,7 @@ export function ContactTasks({module='pendientes',row,taskId=''}:{module?:string
     {filtered?.length===0&&!row&&<p className="rounded-lg bg-slate-50 p-5 text-center">Sin pendientes de contacto para esta consulta.</p>}
     {data&&filtered?.map(t=><details open={taskId===t.id||undefined} key={t.id+t.revision} className="rounded-xl border border-slate-200 bg-white p-3 [overflow-wrap:anywhere]">
       <summary className="cursor-pointer font-semibold text-blue-950">{!row&&t.name+' · '}{t.title} · {data.states[t.status]}
-        <span className="mt-1 block text-xs font-normal text-slate-600">{labels[t.module]} · {t.branch} {t.policy} · {t.owner} · {t.due?'Seguimiento '+t.due:'Sin fecha'}</span>
+        <span className="mt-1 block text-xs font-normal text-slate-600">{labels[t.module]} · {t.policy?t.branch+' '+t.policy:'Sin póliza específica'} · {t.owner} · {t.due?'Seguimiento '+t.due:'Sin fecha'}</span>
       </summary>
       <div className="mt-3 space-y-3">
         {t.reference&&<p>Referencia · {t.reference}</p>}
@@ -177,6 +239,7 @@ export function ContactTasks({module='pendientes',row,taskId=''}:{module?:string
           <div className="text-xs text-slate-500">{new Date(h.at).toLocaleString('es-MX',{timeZone:'America/Mexico_City'})} · {h.automatic?'Automático · ':''}{h.actor}{h.status&&' · '+data.states[h.status]}</div>
           <p>{h.note}</p>{h.owner&&<p className="text-xs text-slate-500">{h.owner} · {h.due||'Sin fecha'}</p>}
         </div>)}
+        {t.policy_service&&<PolicyService task={t} refresh={refresh}/>}
         {t.can_write&&<Manage task={t} states={data.states} refresh={refresh}/>}
       </div>
     </details>)}

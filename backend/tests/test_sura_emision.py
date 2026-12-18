@@ -356,3 +356,48 @@ def test_manual_policy_rejects_invalid_dates_and_blank_risks():
         svc.ManualPolicyRequest(**values)
     with pytest.raises(ValidationError):
         svc.ManualPolicyRequest(**{**values, 'end_date': date(2028, 1, 1), 'risk_types': [' ']})
+
+
+def test_renewal_agent_name_and_code_from_emission(sessions):
+    with sessions() as db:
+        data = workbook(line() + ['Agente A'], headers=HEADERS + ['AGENTE'])
+        preview = svc.prepare_load(db, data, 'agents.xlsx', 'u')
+        svc.apply_load(db, preview['token'], 'u', True)
+    with patch.object(svc, 'SessionLocal', sessions), patch.object(svc, 'require_view'), patch.object(svc, 'resolve_agent_scope', return_value=None):
+        row = svc.list_policies('renovaciones', profile=object())['rows'][0]
+        assert row['agent_names'] == ['Agente A']
+        assert row['agent_codes'] == ['002015']
+        assert 'common' not in row
+
+
+def test_agent_directory_does_not_guess_ambiguous_names():
+    first = {'agent_codes': ['007531'], 'common': {'AGENTE': 'Agente A'}}
+    second = {'agent_codes': ['007531'], 'common': {'AGENTE': 'Agente B'}}
+    multiple = {'agent_codes': ['001', '002'], 'varying': {'AGENTE': ['Uno', 'Dos']}}
+    with patch.object(svc, 'resolve_agent_scope', return_value=None):
+        assert svc.agent_directory([first], object()) == {'007531': 'Agente A'}
+        assert svc.agent_directory([first, second, multiple], object()) == {}
+        assert svc.agent_names(multiple) == ['Uno', 'Dos']
+
+
+def test_portfolio_history_fills_gaps_without_changing_operational_records(sessions):
+    from database import SuraPortfolioHistory, SuraPolicyClient
+    from types import SimpleNamespace
+    older = parse(line(agent='009915'), line(policy='456', agent='002233'))['policies']
+    with sessions() as db:
+        for row in older:
+            db.add(SuraPortfolioHistory(policy_id=row['id'], summary={**row, 'historical': True}))
+        db.commit()
+        preview = svc.prepare_load(db, workbook(line(agent='007531')), 'current.xlsx', 'u')
+        svc.apply_load(db, preview['token'], 'u', True)
+        assert db.query(SuraPolicyClient).count() == 1
+        assert len(svc.policies_from(svc.applied_loads(db))) == 1
+    with patch.object(svc, 'SessionLocal', sessions), patch.object(svc, 'require_view'), patch.object(svc, 'resolve_agent_scope', return_value=None) as scope:
+        rows = svc.list_policies('renovaciones', profile=object())['rows']
+        assert len(rows) == 2
+        assert rows[0]['agent_codes'] == ['007531']
+        assert rows[0]['previous_agents'] == '009915'
+        assert rows[1]['historical'] and rows[1]['agent_codes'] == ['002233']
+        scope.return_value = SimpleNamespace(allows_key=lambda key: key == '007531')
+        rows = svc.list_policies('renovaciones', profile=object())['rows']
+        assert len(rows) == 1 and 'previous_agents' not in rows[0]

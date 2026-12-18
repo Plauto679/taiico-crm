@@ -19,7 +19,9 @@ def metlife_gmm_email_attachments(attachments):
     """Prepare customer documents plus the approved payment guide for GMM mail."""
     # Validate the policy documents first: the guide must not mask an unsafe
     # archive or a bundle containing only agent commission documents.
-    documents = customer_renewal_attachments(attachments)
+    # Count ZIP members separately from the MIME attachments delivered by mail.
+    archived = set()
+    documents = customer_renewal_attachments(attachments, max_count=1100, archived_names=archived)
     try:
         content = METLIFE_PAYMENT_GUIDE.read_bytes()
     except OSError as exc:
@@ -29,18 +31,43 @@ def metlife_gmm_email_attachments(attachments):
     documents = [item for item in documents
                  if item['name'].casefold() != METLIFE_PAYMENT_GUIDE.name.casefold()
                  and item['content'] != content]
-    return customer_renewal_attachments(documents + [{
+    if len(documents) + 1 > 100 and archived:
+        packed = [item for item in documents if item['name'] in archived]
+        loose = [item for item in documents if item['name'] not in archived]
+        if packed:
+            # Never forward the source ZIP. Rebuild only from validated customer files.
+            if any(Path(item['name']).suffix.lower() not in {'.pdf', '.xml'} for item in packed):
+                raise UnsafeRenewalDocuments('El ZIP contiene archivos distintos de PDF y XML. Revisa el expediente antes de enviar.')
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:
+                for item in packed:
+                    bundle.writestr(item['name'], item['content'])
+            name = 'Documentos_de_renovacion.zip'
+            if any(item['name'].casefold() == name.casefold() for item in loose):
+                raise UnsafeRenewalDocuments('Hay documentos con nombres duplicados; requiere revisión.')
+            documents = loose + [{'name': name, 'content': buffer.getvalue(), 'mime_type': 'application/zip'}]
+    documents.append({
         "name": METLIFE_PAYMENT_GUIDE.name,
         "content": content,
         "mime_type": "application/pdf",
-    }])
+    })
+    _check_limits(len(documents), sum(len(item['content']) for item in documents))
+    return documents
+
+
+def _check_limits(count, size, max_count=100, max_bytes=25*1024*1024):
+    if count > max_count:
+        raise UnsafeRenewalDocuments(f'El correo contiene {count} adjuntos. El máximo es {max_count}. Revisa el expediente.')
+    if size > max_bytes:
+        raise UnsafeRenewalDocuments(f'Los adjuntos suman {size/1048576:.2f} MiB. El máximo es {max_bytes/1048576:g} MiB.')
+
 
 def is_agent_document(name):
     stem=Path(name.replace('\\','/')).stem.upper()
     stem=''.join(c for c in unicodedata.normalize('NFD',stem) if not unicodedata.combining(c))
     return bool(re.search(r'(?:^A(?:$|[_\-\s]|\d)|[_\-\s]A$|(?:^|[_\-\s])AGENTE(?:S)?(?:$|[_\-\s])|COMISION)',stem))
 
-def customer_renewal_attachments(attachments, *, max_bytes=25*1024*1024, max_count=100):
+def customer_renewal_attachments(attachments, *, max_bytes=25*1024*1024, max_count=100, archived_names=None):
     result=[];seen=set();expanded=0;members=0
     def visit(item,depth=0):
         nonlocal expanded,members
@@ -70,10 +97,11 @@ def customer_renewal_attachments(attachments, *, max_bytes=25*1024*1024, max_cou
             return
         leaf=path.name
         if leaf.casefold() in seen:raise UnsafeRenewalDocuments('Hay documentos con nombres duplicados; requiere revisión.')
-        seen.add(leaf)
+        seen.add(leaf.casefold())
+        if depth and archived_names is not None:
+            archived_names.add(leaf)
         result.append({**item,'name':leaf,'content':content,'mime_type':item.get('mime_type') or mimetypes.guess_type(leaf)[0] or 'application/octet-stream'})
-        if len(result)>max_count or sum(len(x['content']) for x in result)>max_bytes:
-            raise UnsafeRenewalDocuments('Los documentos exceden el límite seguro de adjuntos.')
+        _check_limits(len(result), sum(len(x['content']) for x in result), max_count, max_bytes)
     for item in attachments:visit(item)
     if attachments and not result:raise UnsafeRenewalDocuments('Solo hay documentos del agente; falta la documentación del cliente.')
     return result

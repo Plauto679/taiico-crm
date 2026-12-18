@@ -383,7 +383,7 @@ def test_public_listing_and_support_do_not_need_credentials(client):
     about = client.get('/external/about')
     support = client.get('/external/support')
     assert about.status_code == support.status_code == 200
-    assert 'Añadir seguimientos de cobranza requiere autorización específica' in about.text
+    assert 'La versión del directorio es de solo lectura' in about.text and 'permisos independientes' in about.text
     assert 'alberto.alfaro@taiico.com' in support.text
     assert 'set-cookie' not in about.headers
     assert 'set-cookie' not in support.headers
@@ -455,3 +455,37 @@ def test_consent_all_scopes_uses_live_crm_permissions(client):
     assert client.post('/external/revoke', data={'client_id': 'assistant',
                        'token': renewed['refresh_token']}).status_code == 200
     assert rpc(client, renewed['access_token']).status_code == 401
+
+
+def test_directory_client_is_read_only_even_for_operators(client, monkeypatch):
+    from services.external_mcp.config import DIRECTORY_CLIENT, DIRECTORY_SCOPES, DIRECTORY_TOOLS
+    callback = 'https://chatgpt.com/connector_platform_oauth_redirect'
+    monkeypatch.setenv('MCP_CLIENTS_JSON', json.dumps({'taiico-chatgpt-pilot':{
+        'name':'Pilot','redirect_uris':[callback]}}))
+    opts = dict(client_id=DIRECTORY_CLIENT, redirect_uri='https://chatgpt.com/connector/oauth/Ak8DQoaZiR3V')
+    assert begin(client,client_id=DIRECTORY_CLIENT,redirect_uri=callback).status_code == 400
+    assert begin(client,resource='https://unexpected.test',**opts).status_code == 400
+    assert oauth._target({}, DIRECTORY_CLIENT, settings()) == RESOURCE
+    assert oauth._target({}, 'assistant', settings()) is None
+    for scope in ['pending:write','receivables:write','finance:read','clients:read']:
+        assert begin(client,'profile:read '+scope,**opts).status_code == 400
+    op = replace(USER,module_permissions={k:'operacion' for k in USER.module_permissions})
+    with patch.object(identity,'directory',return_value=({'user@test':'pass-test'},{'user@test':op})):
+        form = client.get('/external/authorize',params=dict(response_type='code',
+            scope=' '.join(DIRECTORY_SCOPES),state='portal',code_challenge=CHALLENGE,
+            code_challenge_method='S256',**opts))
+        assert 'solo permite consultas' in form.text
+        result = client.post('/external/authorize',data=dict(tx=csrf(form),username='user@test',
+            password='pass-test',decision='allow',approved_scope=list(DIRECTORY_SCOPES)),headers=HEADERS,follow_redirects=False)
+        import html
+        assert result.status_code == 200
+        target = html.unescape(re.search(r'href="([^"]+)"', result.text).group(1))
+        assert target.split('?')[0] == opts['redirect_uri']
+        value = parse_qs(urlsplit(target).query)['code'][0]
+        token = client.post('/external/token',data=dict(grant_type='authorization_code',code=value,
+            code_verifier=VERIFIER,**opts)).json()['access_token']
+        tools = rpc(client,token).json()['result']['tools']
+        assert {t['name'] for t in tools} == DIRECTORY_TOOLS
+        assert all(t['annotations']['readOnlyHint'] for t in tools)
+        for name in ('get_receivable_follow_ups','create_pending_item','add_receivable_follow_up'):
+            assert rpc(client,token,'tools/call',dict(name=name,arguments={})).json()['error']['code'] == -32602

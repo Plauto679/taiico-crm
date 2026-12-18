@@ -17,6 +17,7 @@ from sqlalchemy.orm import joinedload
 from config import AARCO_PATHS, CARTERA_SOURCE_FILE_IDS, METLIFE_PATHS, SURA_PATHS
 from database import Client, Insurer, Policy, Product, Prospector, SessionLocal, User
 from drive.client import download_drive_file_bytes
+from services.vida_identity import find_vida_alias, verified_vida_alias, verified_alias_number, vida_candidate
 from services.auth import AccessProfile
 from services.authorization import current_access_profile, require_module_access
 from services.agent_scope import profile_allows_insurer, profile_allows_policy
@@ -218,7 +219,7 @@ def _save_canonical_contents(path: Path, file_id: str, contents: bytes) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def _write_canonical(payload: CarteraRecordPayload, original_policy_number: str | None = None):
+def _write_canonical(payload: CarteraRecordPayload, original_policy_number: str | None = None, *, alias=None):
     target = _canonical_sheet(payload)
     if not target:
         return None
@@ -238,7 +239,7 @@ def _write_canonical(payload: CarteraRecordPayload, original_policy_number: str 
         if lookup:
             for row in range(2, sheet.max_row + 1):
                 values = [str(sheet.cell(row, headers[key]).value or "").removesuffix(".0").strip() for key in ("poliza", "póliza", "poliza actual", "póliza actual") if key in headers]
-                if lookup in values:
+                if lookup in values or (alias and alias in values):
                     row_number = row
                     break
         row_number = row_number or sheet.max_row + 1
@@ -440,6 +441,11 @@ def sync_cartera_source(insurer: str, *, contents: bytes | None = None, db=None)
         for row in rows:
             row_insurer = row.get("insurer") or insurer_id
             policy = existing.get((row_insurer, row["policy_number"]))
+            if not policy and row_insurer == "metlife" and row["policy_type"] == "VIDA":
+                candidate = existing.get(("metlife", vida_candidate(row["policy_number"])))
+                if verified_vida_alias(candidate, row["policy_number"]):
+                    policy = candidate
+                    row["current_policy_number"] = policy.policy_number
             if not policy and source_key == "aarco_axa":
                 policy = existing.get(("axa", row["policy_number"]))
             contractor = row["contractor"]
@@ -673,6 +679,8 @@ def create_cartera_record(
         source_is_combined = _source_key_for_insurer(insurer_id) == "aarco_axa"
         if source_is_combined:
             insurer_id = "aarco"
+        if insurer_id == "metlife" and payload.policy_type.upper() == "VIDA" and find_vida_alias(db, policy_number):
+            raise HTTPException(409, "Esta póliza ya está homologada en Vida. Edita el registro con ceros iniciales.")
         existing_policy = db.query(Policy).filter(Policy.policy_number == policy_number).first()
         if existing_policy and existing_policy.insurer_id != insurer_id and not (
             source_is_combined and existing_policy.insurer_id in {"aarco", "axa"}
@@ -751,6 +759,7 @@ def create_cartera_record(
         canonical_snapshot = _write_canonical(
             payload,
             original_policy_number=policy_number if existing_policy else None,
+            alias=verified_alias_number(existing_policy),
         )
         db.commit()
         db.refresh(policy)
@@ -793,7 +802,8 @@ def update_cartera_record(
                 detail="No puedes reasignar la póliza ni su aseguradora",
             )
         duplicate = db.query(Policy).filter(Policy.policy_number == policy_number, Policy.id != record_id).first()
-        if duplicate:
+        if duplicate or (requested_insurer_id == "metlife" and payload.policy_type.upper() == "VIDA"
+                         and find_vida_alias(db, policy_number)):
             raise HTTPException(status_code=409, detail="Ya existe una póliza con ese número")
         insurer_id = requested_insurer_id
         if _source_key_for_insurer(insurer_id) == "aarco_axa":
@@ -820,7 +830,7 @@ def update_cartera_record(
             reassign_policy_to_named_prospector(db, policy, payload.prospector)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        canonical_snapshot = _write_canonical(payload, original_policy_number)
+        canonical_snapshot = _write_canonical(payload, original_policy_number, alias=verified_alias_number(policy))
         db.commit()
         db.refresh(policy)
         _invalidate_data_cache(original_insurer_id)

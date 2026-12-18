@@ -76,13 +76,18 @@ def test_reconciliation_precedes_delivery(paid_until,error,expected_delivery):
     task=SimpleNamespace(id='test',policy_number='123',client_name='Test',rfc='',
                          renewal_deadline=date(2026,11,1),original_policy_number='123')
     db=MagicMock(); db.__enter__.return_value=db
-    db.get.side_effect=[task,SimpleNamespace(processed_count=0,succeeded_count=0)]
+    task.normalized_payload={}
+    batch=SimpleNamespace(processed_count=0,succeeded_count=0,escalated_count=0)
+    db.get.side_effect=[task,batch,task]
     result=MetLifeGmmCollectionResult(status='failed' if error else 'completed',task_id=task.id,
         policy_number='123',rfc='',paid_until=paid_until,steps=[],error_message=error)
     with patch.object(job,'SessionLocal',return_value=db),patch.object(job,'selected_tasks',return_value=[task]),patch.object(job,'check_metlife_gmm_collection',return_value=result),patch.object(job,'persist_collection_check'),patch.object(job,'persist_result'),patch.object(job,'persist_adapter_steps'),patch.object(job,'process_one',return_value=({'status':'completed'},False)) as delivery:
         item,failed=job.process_one_reconciled('run',task.id)
     assert delivery.called is expected_delivery
     assert failed is bool(error)
+    if paid_until and paid_until>task.renewal_deadline:
+        assert batch.escalated_count==1 and batch.succeeded_count==0
+        assert task.normalized_payload['renewal_outcome']['code']==job.MANUAL
 
 
 def test_shared_browser_operations_hold_exclusive_profile_lock(tmp_path):
@@ -113,4 +118,15 @@ def test_no_match_precheck_is_reused_without_repeating_new_portal_queries():
     new_adapter.assert_not_called()
     collector.assert_not_called()
     assert not outage
-    assert result['status']=='failed'
+    assert result['status']==result['outcome']==job.MISSING
+
+
+def test_collection_note_does_not_infer_debt_from_missing_documents():
+    deadline=date(2027,1,5)
+    assert "sin verificar" in job.collection_note(None, deadline)
+    check=SimpleNamespace(status="completed", paid_until=deadline)
+    assert "Revisar recibos" not in job.collection_note(check, deadline)
+    check.paid_until=date(2026,12,5)
+    assert "Revisar recibos" in job.collection_note(check,deadline)
+    check.status="failed"
+    assert "Revisar recibos" not in job.collection_note(check,deadline)

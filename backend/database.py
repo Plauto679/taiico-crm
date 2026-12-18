@@ -41,11 +41,26 @@ class SuraEmissionLoad(Base):
     parsed = Column(JSON, nullable=False)
 
 
+class SuraPortfolioHistory(Base):
+    __tablename__ = 'sura_portfolio_history'
+    policy_id = Column(String(64), primary_key=True)
+    summary = Column(JSON, nullable=False)
+
+
 class SuraDocumentRecord(Base):
     __tablename__ = 'sura_document_records'
     id = Column(String(64), primary_key=True)
     summary = Column(JSON, nullable=False)
     evidence = Column(JSON, nullable=False)
+
+
+class SuraRenewalFolder(Base):
+    __tablename__ = 'sura_renewal_folders'
+    policy_id = Column(String(64), primary_key=True)
+    start_date = Column(String(10), primary_key=True)
+    end_date = Column(String(10), primary_key=True)
+    client_id = Column(String(36), primary_key=True)
+    url = Column(Text, nullable=False)
 
 
 class SuraRenewalStatus(Base):

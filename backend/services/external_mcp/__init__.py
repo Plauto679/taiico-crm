@@ -9,7 +9,7 @@ from starlette.datastructures import FormData
 
 from services.login_security import client_address
 from .config import settings, SCOPES
-from . import store, oauth, protocol
+from . import store, oauth, protocol, muse
 
 
 async def guard(request: Request):
@@ -62,7 +62,7 @@ def public_about():
     return oauth.page('TAIICO CRM en ChatGPT',
         '<p>Consulta tu información de TAIICO CRM desde ChatGPT con tu cuenta del CRM.</p>'
         '<p>Permite consultar tu acceso, pólizas, renovaciones, cobranza MetLife y pendientes. '
-        'Cada operación respeta tus permisos y el alcance autorizado. Añadir seguimientos de cobranza requiere autorización específica; no permite editar pólizas, registrar pagos ni enviar mensajes.</p>'
+        'Cada operación respeta tus permisos y el alcance autorizado. La versión del directorio es de solo lectura. En la integración privada, los seguimientos de cobranza y la asignación de pendientes requieren permisos independientes. La conexión no permite editar pólizas, registrar pagos ni enviar mensajes.</p>'
         '<p>La conexión requiere una cuenta de TAIICO y acceso a esta integración en ChatGPT. '
         'La disponibilidad en el directorio público está en preparación.</p>'
         '<p>No hay compras ni pagos dentro del plugin. Disponibilidad inicial prevista: México.</p>'
@@ -147,17 +147,18 @@ def mcp_other(request: Request):
 
 def metadata(kind, path):
     cfg = settings()
+    scopes=list(SCOPES)+sorted({scope for c in cfg.clients.values() for scope in muse.client_scopes(c)})
     expected = urlsplit(cfg.resource if kind=='resource' else cfg.base).path.strip('/')
     if path != expected:
         raise HTTPException(404,'Metadatos no encontrados.')
     if kind == 'resource':
         return JSONResponse({'resource':cfg.resource,'authorization_servers':[cfg.base],
-                             'scopes_supported':list(SCOPES),'bearer_methods_supported':['header']})
+                             'scopes_supported':scopes,'bearer_methods_supported':['header']})
     return JSONResponse({'issuer':cfg.base,'authorization_response_iss_parameter_supported':True,'authorization_endpoint':cfg.base+'/authorize',
                          'token_endpoint':cfg.base+'/token','revocation_endpoint':cfg.base+'/revoke',
                          'response_types_supported':['code'],'grant_types_supported':['authorization_code','refresh_token'],
                          'code_challenge_methods_supported':['S256'],'token_endpoint_auth_methods_supported':['none'],
-                         'revocation_endpoint_auth_methods_supported':['none'],'scopes_supported':list(SCOPES)})
+                         'revocation_endpoint_auth_methods_supported':['none'],'scopes_supported':scopes})
 
 
 @metadata_router.get('/.well-known/oauth-protected-resource/{path:path}')

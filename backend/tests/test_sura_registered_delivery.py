@@ -64,3 +64,15 @@ def test_previous_term_must_start_last_year_and_end_at_renewal():
  for previous in ({}, {'previous_start_date':'2026-11-27','previous_end_date':'2027-11-27'}, {'previous_start_date':'2025-11-26','previous_end_date':'2026-11-26'}):
   with pytest.raises(ValueError):validate_previous_term(previous,'2026-11-27',today)
  validate_previous_term({'previous_start_date':'2026-01-01','previous_end_date':'2027-01-01'},'2027-01-01',date(2027,1,1))
+
+
+@pytest.mark.parametrize('codes', [[], ['009915'], ['007531', '009915'], ['']])
+def test_registered_delivery_requires_exclusive_taiico_agent(codes):
+    from services.sura_delivery_eligibility import delivery_eligibility, READY
+    record = NS(summary={'statuses': [READY], 'agent_codes': codes},
+                evidence={'sha256': 'hash', 'renewal_confirmation': {
+                    'kind': 'renewal', 'sha256': 'hash', 'source': 'verified'}})
+    db = Mock()
+    with pytest.raises(ValueError, match='007531'):
+        delivery_eligibility(db, record)
+    db.get.assert_not_called()

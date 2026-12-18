@@ -6,14 +6,14 @@ import { Activity, BarChart3, BrainCircuit, CirclePause, RefreshCw, Settings2 } 
 import { fetchFromApi } from '@/lib/api';
 
 type Policy = {
-  mode:'pausa'|'observacion'|'acciones'; automatic_intents:string[]; close_renewal:boolean; model:string; history_model:string; escalation:boolean; monthly_usd:number; historical_usd:number;
+  mode:'pausa'|'observacion'|'acciones'; automatic_intents:string[]; close_renewal:boolean; assign_whatsapp:boolean; own_gmail:boolean; model:string; history_model:string; escalation:boolean; monthly_usd:number; historical_usd:number;
   silence_seconds:number; max_seconds:number; context_tokens:number;
-  classify:boolean; summarize:boolean; extract:boolean; closures:boolean;
+  classify:boolean; summarize:boolean; extract:boolean; closures:boolean; auto_close:boolean;
 };
 type Benchmark = {n:number;precision:number;recall:number;correct:number;valid:number;p95_ms:number;p50_ms:number;usd:number};
 type Run = {
   id:string; state:string; date:string; revision:number; version:string;historical:boolean; client_id:string; usage:{model:string;ms:number;usd:number}[];
-  result?:{summary:string; categories:string[]; suggestions:{intent:string; operation:string;waiting_for:string;evidence:number[];deadline_text?:string}[]};
+  result?:{closed_task_id?:string;summary:string; categories:string[]; suggestions:{intent:string; operation:string;waiting_for:string;evidence:number[];deadline_text?:string}[]};
   feedback?:{decision:string;correction:string};
   evidence:{channel:string;reason:string;notes:string;outcome:string;next_step:string}[];
 };
@@ -72,7 +72,7 @@ function Settings({data,save,busy}:{data:Overview;save:(p:Policy,consent:boolean
   return <form className={box+' space-y-5 text-sm'} onSubmit={e=>{e.preventDefault();save(p,active&&consent,active&&history);}}>
     <h2 className="text-lg font-semibold">Análisis de Contacto con Clientes</h2>
     <div className="grid gap-4 sm:grid-cols-2">
-      <label>Modo<select className={input} value={p.mode} onChange={e=>{agree(false);set({...p,mode:e.target.value as Policy['mode'],automatic_intents:[],close_renewal:false});}}>
+      <label>Modo<select className={input} value={p.mode} onChange={e=>{agree(false);set({...p,mode:e.target.value as Policy['mode'],automatic_intents:[],close_renewal:false,auto_close:false});}}>
         <option value="pausa">Pausado</option><option value="observacion">Observación</option><option value="acciones">Acciones por categoría</option></select></label>
       <label>OpenAI · Contactos nuevos<select className={input} value={p.model} onChange={e=>set({...p,model:e.target.value,escalation:false})}>
         {Object.entries(models).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
@@ -81,7 +81,7 @@ function Settings({data,save,busy}:{data:Overview;save:(p:Policy,consent:boolean
     </div>
     <fieldset className="grid gap-3 sm:grid-cols-2"><legend className="mb-2 font-semibold">Funciones de texto</legend>
       {features.map(([k,label])=><label className="flex items-center gap-2" key={k}><input type="checkbox" checked={p[k]} disabled={(k==='closures'&&!p.extract)||(k==='escalation'&&p.model!=='gpt-6-luna'&&p.history_model!=='gpt-6-luna')}
-        onChange={e=>set({...p,[k]:e.target.checked,...(k==='extract'&&!e.target.checked?{closures:false}:{})})}/>{label}</label>)}
+        onChange={e=>set({...p,[k]:e.target.checked,...(k==='extract'&&!e.target.checked?{closures:false,auto_close:false}:{}),...(k==='closures'&&!e.target.checked?{auto_close:false}:{})})}/>{label}</label>)}
     </fieldset>
     <div className="grid gap-4 sm:grid-cols-3">{numbers.map(([k,label,min,max,step])=><label key={k}>{label}
       <input type="number" className={input} required min={min} max={max} step={step} value={p[k]} onChange={e=>set({...p,[k]:Number(e.target.value)})}/></label>)}</div>
@@ -92,9 +92,15 @@ function Settings({data,save,busy}:{data:Overview;save:(p:Policy,consent:boolean
       <div className="grid gap-2 sm:grid-cols-2">{Object.entries(actions).map(([key,title])=><label key={key}>
         <input type="checkbox" disabled={!p.extract} checked={p.automatic_intents.includes(key)} onChange={e=>set({...p,automatic_intents:e.target.checked?[...p.automatic_intents,key]:p.automatic_intents.filter(i=>i!==key)})}/> {title}</label>)}</div>
       <label className="block"><input type="checkbox" checked={p.close_renewal} onChange={e=>set({...p,close_renewal:e.target.checked})}/> Cerrar el pendiente de envío de renovación cuando SMTP acepte el correo con adjuntos de la misma vigencia.</label>
+      <label className="flex gap-2"><input type="checkbox" checked={!!p.assign_whatsapp} onChange={e=>set({...p,assign_whatsapp:e.target.checked})}/> Asignarme los textos entrantes de la línea piloto con póliza identificada si soy el responsable de esa línea.</label>
+      <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={!!p.auto_close}
+        disabled={!p.closures||!p.extract} onChange={e=>set({...p,auto_close:e.target.checked})}/>
+        Cerrar automáticamente solicitudes atendidas de las categorías seleccionadas cuando la IA identifique evidencia suficiente.</label>
+      <p>Requiere activar «Identificar posibles cierres». Admite respuestas en el mismo hilo de Gmail, entregas de póliza, factura o cotización con adjunto compatible y devoluciones de llamada registradas como atendidas. Los casos ambiguos y en espera del cliente quedan abiertos.</p>
       <p>Los demás cierres requieren revisión humana. Ninguna acción modifica un pago, una póliza o un siniestro.</p>
     </fieldset>}
     {active && <div className="space-y-3 rounded-xl bg-amber-50 p-4 text-amber-950">
+      <label className="flex gap-2"><input type="checkbox" checked={!!p.own_gmail} onChange={e=>set({...p,own_gmail:e.target.checked})}/> Incluir correos entrantes de mi buzón activo con póliza identificada. Al detectar cierres se analizan también respuestas enviadas desde mi buzón vinculadas a solicitudes abiertas. Se excluyen importaciones manuales y otros buzones.</label>
       <p>Se enviarán a OpenAI los textos de los contactos autorizados desde la primera activación, incluidos los acumulados durante pausas. Se omiten adjuntos e identificadores directos conocidos. El texto libre puede contener datos personales, médicos o financieros.</p>
       <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={consent} required onChange={e=>agree(e.target.checked)}/>Autorizo el procesamiento {p.mode==='acciones'?'y las acciones seleccionadas':'en modo de observación'}.</label>
       <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={history} onChange={e=>include(e.target.checked)}/>Incluir también los registros anteriores a la primera activación con presupuesto propio.</label>
@@ -114,7 +120,8 @@ function Review({run,busy,onReview}:{run:Run;busy:boolean;onReview:(id:string,de
       <Link className="text-blue-700" href={'/contacto?client_id='+encodeURIComponent(run.client_id)}>Abrir historial</Link></div>
     <p className="text-xs text-slate-500">{run.historical?'Histórico':'Nuevo'} · {run.version} · Configuración {run.revision}</p>
     <p>{run.result?.categories.join(' · ')}</p><p>{run.result?.summary}</p>
-    {run.result?.suggestions.map(s=><p key={s.intent} className="rounded-lg bg-blue-50 p-3">{actions[s.intent]} · {s.operation.replaceAll('_',' ')} · En espera de {s.waiting_for} {s.deadline_text} · Evidencia {s.evidence.join(', ')}</p>)}
+    {run.result?.suggestions.map(s=><p key={s.intent} className="rounded-lg bg-blue-50 p-3">{actions[s.intent]} · {s.operation==='posible_cierre'?(run.result?.closed_task_id?'cierre aplicado':'cierre sugerido'):s.operation.replaceAll('_',' ')+' · En espera de '+s.waiting_for} {s.deadline_text} · Evidencia {s.evidence.join(', ')}</p>)}
+    {run.result?.closed_task_id&&<Link className="font-semibold text-emerald-800" href={'/pendientes?contacto='+run.result.closed_task_id}>Cierre automático registrado · Ver pendiente</Link>}
     <details><summary className="cursor-pointer text-blue-700">Ver evidencia y consumo</summary>
       {run.evidence.map((v,i)=><p key={i} className="my-2 whitespace-pre-wrap break-words">{i+1}. {[v.channel,v.reason,v.outcome,v.notes,v.next_step].filter(Boolean).join(' · ')}</p>)}
       {run.usage.map(u=><p key={u.model}>{models[u.model]} · {seconds(u.ms)} · {money(u.usd)} USD</p>)}</details>

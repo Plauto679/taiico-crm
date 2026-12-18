@@ -78,7 +78,7 @@ def test_access_encryption_original_and_dedup(pilot,monkeypatch,tmp_path):
 def test_header_filter_checkpoint_and_resume(pilot,monkeypatch,tmp_path):
     api,factory,app=isolated(pilot,monkeypatch,tmp_path)
     allowed={'001':dict(client_id='c1',branch='GMM',policy='001',name='Prueba')}
-    monkeypatch.setattr(gmail,'eligible',lambda *a:allowed)
+    monkeypatch.setattr(gmail,'mail_portfolio',lambda *a:allowed)
     monkeypatch.setattr(gmail,'directory',lambda *a:({'cliente@example.org':'c1'},{'c1':{'001'}},set()))
     calls=[]
     class IMAP:
@@ -154,3 +154,121 @@ def test_dashboard_grant_is_independent_and_private(pilot,monkeypatch,tmp_path):
     app.dependency_overrides[current_access_profile]=lambda:other
     assert api.post('/contact-gmail/resume').status_code==403
     assert api.get(url).status_code==403
+
+
+def test_authorize_own_mailbox_without_contact_operation(pilot,monkeypatch,tmp_path):
+    api,factory,app=isolated(pilot,monkeypatch,tmp_path)
+    staff=replace(owner, username='staff@taiico.com', module_permissions={**owner.module_permissions,'contacto':'ninguno'})
+    app.dependency_overrides[current_access_profile]=lambda:staff
+    assert not api.get('/contact-gmail/availability').json()['eligible']
+    gmail.save(staff.username,granted=True,enabled=False)
+    assert api.get('/contact-gmail/availability').json()==dict(eligible=True,account=staff.username,can_view=False)
+    assert not api.get('/contact-gmail').json()['enabled']
+    assert api.post('/contact-gmail/resume').json()['enabled']
+    with factory() as db:
+        assert '001' in gmail.mail_portfolio(db,staff)
+    assert api.get('/communications').status_code==403
+    assert api.get('/contact-gmail/original/100').status_code==403
+    assert not api.post('/contact-gmail/pause').json()['enabled']
+    assert not gmail.read_state().get('enabled')
+    for invalid in [replace(staff,role='agente'),replace(staff,module_permissions={'configuracion_mail':'operacion'})]:
+        app.dependency_overrides[current_access_profile]=lambda:invalid
+        assert api.post('/contact-gmail/resume').status_code==403
+
+
+def test_history_requires_personal_consent_and_cancels(pilot,monkeypatch,tmp_path):
+    api,_,app=isolated(pilot,monkeypatch,tmp_path)
+    url='/contact-gmail/history'
+    payload=dict(months=12,confirm=True)
+    assert api.post(url,json=payload).status_code==409
+    gmail.save(enabled=True)
+    for months in [0,13,True,'12',1.5]:
+        assert api.post(url,json={**payload,'months':months}).status_code==422
+    assert api.post(url,json={**payload,'account':'otro@taiico.com'}).status_code==422
+    assert api.post(url,json=dict(months=1,confirm=False)).status_code==409
+    assert api.post(url,json=payload).json()['history']['status']=='queued'
+    assert api.post(url,json=payload).status_code==409
+    assert api.post('/contact-gmail/pause').json()['history']['status']=='cancelled'
+    assert gmail.history_start(datetime(2024,3,31,12,tzinfo=timezone.utc),1)==datetime(2024,2,29,12,tzinfo=timezone.utc)
+    assert gmail.history_start(datetime(2024,2,29,18,tzinfo=timezone.utc),12)==datetime(2023,2,28,18,tzinfo=timezone.utc)
+    app.dependency_overrides[current_access_profile]=lambda:replace(owner,username='otro@taiico.com')
+    assert api.post(url,json=payload).status_code==403
+
+
+def test_history_separate_cursor_dates_shared_timeline_and_replay(pilot,monkeypatch,tmp_path):
+    api,factory,app=isolated(pilot,monkeypatch,tmp_path)
+    staff=replace(owner,username='staff@taiico.com',module_permissions={**owner.module_permissions,'contacto':'ninguno'})
+    app.dependency_overrides[current_access_profile]=lambda:staff
+    monkeypatch.setattr(gmail,'get_access_profile',lambda user:staff)
+    monkeypatch.setattr(gmail,'directory',lambda *a:({'cliente@example.org':'c1'},{'c1':{'001'}},set()))
+    msg=email(recipient=staff.username)
+    calls=[]
+    class IMAP:
+        def response(self,key):return key,[b'1']
+        def uid(self,kind,*args):
+            if kind=='search':
+                assert 'SINCE' in args and 'BEFORE' in args and 'UID' not in args
+                return 'OK',[b'10 11 12']
+            assert 'BODY.PEEK' in args[1]
+            if 'HEADER.FIELDS' in args[1]:
+                return 'OK',[(f'1 (UID {uid} X-GM-MSGID {uid} X-GM-THRID 1 RFC822.SIZE 222 INTERNALDATE "{day}-Dec-2026 18:06:06 +0000"'.encode(),
+                              msg.as_bytes()) for uid,day in [(10,'01'),(11,'14'),(12,'16')]]
+            calls.append(args[0])
+            return 'OK',[(b'1',msg.as_bytes())]
+    @contextmanager
+    def box(account):
+        assert account==staff.username
+        yield IMAP()
+    monkeypatch.setattr(gmail,'mailbox',box)
+    gmail.save(staff.username,enabled=True,granted=True,uid=99,validity='1',start='2026-12-15T00:00:00+00:00')
+    for n in range(2):
+        assert api.post('/contact-gmail/history',json=dict(months=1,confirm=True)).is_success
+        job=gmail.read_state(staff.username)['history']
+        job.update(status='running',start='2026-12-02T00:00:00+00:00',end='2026-12-15T00:00:00+00:00')
+        gmail.save(staff.username,history=job)
+        gmail.run_history(staff.username,job)
+        state=gmail.read_state(staff.username)
+        assert state['uid']==99 and state['start']=='2026-12-15T00:00:00+00:00'
+        assert state['history']['status']=='done'
+        assert state['history']['counts']['duplicate' if n else 'saved']==1
+    assert calls==[b'11']
+    assert api.get('/communications').status_code==403
+    app.dependency_overrides[current_access_profile]=lambda:owner
+    row=api.get('/communications?client_id=c1').json()['items'][0]
+    assert row['username']==staff.username and not row['mine']
+    assert row['occurred_at']=='2026-12-14T18:06:06+00:00'
+    assert api.get('/contact-gmail/original/'+row['id'][6:]).status_code==404
+    gmail.save(staff.username,granted=False,enabled=False)
+    assert not api.get('/communications?source=Gmail').json()['items']
+
+
+def test_mixed_subject_excludes_foreign_and_conflicting_references():
+    index=({'cliente@example.org':'c1'},{'c1':{'431559'}},{'c1'})
+    for subject in ('Folio 431559','Póliza 431559 y 998899','Póliza 431559/2','Póliza 998899'):
+        assert gmail.match(email(subject=subject),index) is None
+    assert gmail.match(email(subject='Re: Póliza No. 431559'),index)[1]=='431559'
+
+
+def test_ai_only_receives_authorized_live_inbound_mail(pilot,monkeypatch,tmp_path):
+    from services import ai_observation as obs, ai_analysis as ai
+    from database import AIConfig
+    from datetime import timedelta
+    api,factory,app=isolated(pilot,monkeypatch,tmp_path)
+    profile=replace(owner,module_permissions={**owner.module_permissions,'accesos':'operacion'})
+    gmail.save(enabled=True)
+    now=obs.now()
+    with factory() as db:
+        allowed=contact_scope.eligible(db,profile)
+        cfg=AIConfig(revision=1,username=profile.username,settings=ai.Policy(own_gmail=True).model_dump(),
+                     live_since=now-timedelta(minutes=1),created_at=now)
+        db.add(cfg)
+        for n in range(4):
+            account='staff@taiico.com' if n==3 else gmail.OWNER
+            msg=email(recipient=account)
+            msg.replace_header('Message-ID',str(n))
+            stamp=now.replace(tzinfo=timezone.utc)-timedelta(days=int(n==2))
+            gmail.persist(db,msg,msg.as_bytes(),('c1','001','cliente@example.org','cliente@example.org'),
+                          allowed,gmail.prefix(account)+str(n),'thread',stamp,Counter(),account,shared=n in (1,3))
+        assert set(obs.sources(db,profile))=={'gmail:0'}
+        gmail.save(enabled=False)
+        assert not obs.sources(db,profile)

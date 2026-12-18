@@ -130,3 +130,106 @@ def test_mexico_wa_id_matches_without_changing_reply_number(line):
         assert not wa.resolve(db,ADMIN,mx)
     assert wa.identity('+525560960157')==wa.identity('+5215560960157')
     assert wa.identity('+15560960157')!=wa.identity('+525560960157')
+
+
+def test_reception_probe_is_signed_scoped_and_never_creates_history(line):
+    import json
+    api,factory,_=line
+    wa.ROOT.mkdir()
+    msg=message()
+    stamp=int(msg['timestamp'])
+    marker=wa.ROOT/'probe.json'
+    marker.write_text(json.dumps(dict(start=stamp-10,end=stamp+60,digest=wa.digest('55|'+NUMBER+'|mi póliza'))))
+    receive(api,msg,line='999')
+    receive(api,{**msg,'from':'525511111111'})
+    assert 'received' not in json.loads(marker.read_text())
+    receive(api,msg)
+    receive(api,msg)
+    assert 'received' in json.loads(marker.read_text())
+    assert NUMBER not in marker.read_text() and 'póliza' not in marker.read_text()
+    with factory() as db:
+        assert db.query(ContactEvent).count()==0
+
+
+@pytest.mark.parametrize('automatic',[False,True])
+def test_claimed_message_ai_auto_task(line,monkeypatch,automatic):
+    from services import ai_observation as obs, ai_analysis as ai, contact_cases as cases
+    from database import AIRun,ContactCase
+    from test_contact_cases import P
+    from datetime import datetime,timedelta,timezone
+    api,factory,app=line
+    for service in (obs,cases):
+        monkeypatch.setattr(service,'SessionLocal',factory)
+    monkeypatch.setattr(obs,'get_access_profile',lambda _:P)
+    monkeypatch.setattr(wa,'get_access_profile',lambda _:P)
+    monkeypatch.setenv('WHATSAPP_SEND_ENABLED','false')
+    monkeypatch.setenv('OPENAI_API_KEY','fake')
+    monkeypatch.setattr(wa.httpx,'post',lambda *a,**kw:pytest.fail('Unexpected send'))
+    app.dependency_overrides[current_access_profile]=lambda:P
+    app.include_router(obs.router)
+    app.include_router(cases.router)
+    before=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(seconds=5)
+    monkeypatch.setattr(obs,'now',lambda:before)
+    calls=[]
+    def infer(client,model,content):
+        calls.append(content)
+        assert NUMBER not in content and 'Mi póliza' in content
+        response=dict(categories=['Atención'],summary='Solicita una copia de su póliza.',review=False,
+                      suggestions=[dict(intent='enviar_poliza',operation='crear',waiting_for='TAIICO',evidence=[1],deadline_text=None)])
+        return json.dumps(response),dict(model=model,usd=.001,ms=1,input_tokens=1,output_tokens=1)
+    monkeypatch.setattr(ai,'infer',infer)
+    assert api.patch('/ai/settings',json=dict(revision=0,authorize_text=True,
+        policy=dict(mode='acciones',assign_whatsapp=automatic,automatic_intents=['enviar_poliza']))).is_success
+    msg=message()
+    msg['text']['body']='Mi póliza 001, ¿me envías una copia?'
+    receive(api,msg)
+    row=api.get('/communications?source=WhatsApp').json()['items'][0]
+    monkeypatch.setattr(obs,'now',lambda:before+timedelta(seconds=15))
+    if automatic:
+        assert row['mine']
+    else:
+        obs.tick()
+        assert not calls
+        assert api.post(BASE+row['id']+'/claim').is_success
+    obs.tick()
+    receive(api,msg)
+    obs.tick()
+    assert len(calls)==1
+    with factory() as db:
+        assert db.query(AIRun).one().state=='listo'
+        assert db.query(ContactCase).one().intent=='enviar_poliza'
+    task=api.get('/contact-cases').json()['items'][0]
+    assert task['owner']==P.username and task['events']==[row['id']]
+    assert task['history'][0]['automatic']
+    detail=api.get('/communications?client_id=c1').json()['items'][0]
+    assert detail['analysis']['result']['categories']==['Atención']
+    general=api.get('/communications').json()['items'][0]
+    assert general['linked_tasks']==detail['linked_tasks']==[dict(id=task['id'],title=task['title'])]
+    assert general['can_reply'] is False
+    app.dependency_overrides[current_access_profile]=lambda:ADMIN
+    assert 'linked_tasks' not in api.get('/communications').json()['items'][0]
+
+
+def test_general_message_even_with_single_policy(line):
+    api,_,_=line
+    receive(api,{**message(),'text':{'body':'Gracias por la felicitación de cumpleaños'}})
+    row=api.get('/communications?client_id=c1').json()['items'][0]
+    assert row['policy']==row['branch']==''
+    assert not api.get('/communications?policy=001').json()['items']
+
+
+def test_mixed_requires_unambiguous_explicit_direct_policy(line,monkeypatch):
+    api,factory,_=line
+    monkeypatch.setattr(wa,'eligible',lambda *a:{'431559':dict(client_id='c1',policy='431559',branch='GMM')})
+    for text in ['Hola','Pago 431559','Póliza 999999','Póliza 431559 y 999999',
+                 'VIDA 431559','Póliza 431559-01','Póliza 1431559']:
+        receive(api,{**message(),'id':str(uuid4()),'text':{'body':text}})
+    with factory() as db:
+        assert not db.query(ContactEvent).count()
+    receive(api,{**message(),'text':{'body':'Mi póliza GMM 431559, por favor'}})
+    with factory() as db:
+        event=db.query(ContactEvent).one()
+        assert (event.client_id,event.policy_number,event.branch)==('c1','431559','GMM')
+        db.get(Client,'c2').phone=NUMBER
+        db.commit()
+        assert not wa.resolve(db,ADMIN,NUMBER,'Póliza 431559')

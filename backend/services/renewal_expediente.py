@@ -1,4 +1,5 @@
 """User initiated renewal folders and retry-safe file uploads."""
+from typing import Annotated
 import hashlib
 import io
 from datetime import date
@@ -6,7 +7,7 @@ from pathlib import PurePosixPath
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from googleapiclient.http import MediaIoBaseUpload
-from database import SessionLocal, Policy
+from database import SessionLocal, Policy, SuraRenewalFolder
 from services.authorization import require_module_access
 from services.client_folders import build_client_folder_drive_service, client_folder_creation_lock, list_folder_children, FOLDER_MIME_TYPE, normalize_rfc
 from services.drive_folder_naming import process_folder_name, is_process_folder_for
@@ -17,7 +18,16 @@ MAX_BYTES = 25 * 1024 * 1024
 MISSING = 'El cliente no tiene expediente único. Genéralo primero desde el módulo de Clientes y vuelve a intentar.'
 
 
-def resolve_policy(db, insurer, branch, number, deadline, profile):
+def resolve_policy(db, insurer, branch, number, deadline, profile, sura_policy_id=None, start_date=None, client_id=None):
+    if sura_policy_id is not None:
+        from services.sura_manual_renewals import policy_for
+        if insurer != 'SURA' or not start_date or not client_id:
+            raise HTTPException(422, 'Faltan datos de la renovación SURA.')
+        policy = policy_for(db, sura_policy_id, profile, start_date.isoformat(), deadline.isoformat(), client_id)
+        if policy.policy_number != number or not normalize_rfc(policy.client.rfc):
+            raise HTTPException(409, 'Verifica la póliza y el RFC del cliente en SURA.')
+        return policy
+
     insurer_id = {'METLIFE': 'metlife', 'AARCO_AXA': 'aarco', 'AARCO': 'aarco', 'SURA': 'sura', 'PROMOTORIA_SURA': 'sura', 'PROMOTORIA SURA': 'sura'}.get(insurer.upper(), insurer.lower())
     matches = db.query(Policy).filter(Policy.policy_number == number.strip(), Policy.insurer_id == insurer_id).all()
     matches = [p for p in matches if p.effective_end_date == deadline and (branch.upper() == 'ALL' or (p.product and p.product.branch.upper() == branch.upper()))]
@@ -30,14 +40,16 @@ def resolve_policy(db, insurer, branch, number, deadline, profile):
 
 def descriptor(policy):
     year = policy.effective_end_date.year
-    return f'Renovacion póliza {policy.policy_number} {year} - {year + 1}'
+    number = policy.policy_number.replace(' / ', '-') if getattr(policy, 'sura_emission', False) else policy.policy_number
+    return f'Renovacion póliza {number} {year} - {year + 1}'
 
 
 @router.get('')
 def context(insurer: str, type: str, policy_number: str, end_date: date,
-            profile=Depends(require_module_access('renovaciones', operation=True))):
+            profile=Depends(require_module_access('renovaciones', operation=True)),
+            sura_policy_id: str | None = None, start_date: date | None = None, client_id: str | None = None):
     with SessionLocal() as db:
-        policy = resolve_policy(db, insurer, type, policy_number, end_date, profile)
+        policy = resolve_policy(db, insurer, type, policy_number, end_date, profile, sura_policy_id, start_date, client_id)
         ready = bool(policy.client and policy.client.drive_folder_id and policy.client.status != 'inactive')
         return {'ready': ready, 'message': '' if ready else MISSING,
                 'folder_name': process_folder_name(descriptor(policy)), 'expediente_url': policy.document_link}
@@ -56,6 +68,9 @@ def ensure_folder(service, policy):
                if f.get('mimeType') == FOLDER_MIME_TYPE and is_process_folder_for(f['name'], descriptor(policy))]
     if len(matches) > 1:
         raise HTTPException(409, 'Hay varios expedientes de esta renovación. Revisa las carpetas antes de continuar.')
+    if getattr(policy, 'sura_emission', False) and policy.document_link:
+        if not matches or policy.document_link != f"https://drive.google.com/drive/folders/{matches[0]['id']}":
+            raise HTTPException(409, 'La renovación ya tiene otra carpeta. Actualiza la póliza.')
     return matches[0] if matches else service.files().create(body={
         'name': process_folder_name(descriptor(policy)), 'mimeType': FOLDER_MIME_TYPE,
         'parents': [client.drive_folder_id]}, fields='id,name', supportsAllDrives=True).execute()
@@ -104,9 +119,11 @@ def upload_files(service, folder_id, items):
 
 @router.post('')
 def create(insurer: str = Form(...), type: str = Form(...), policy_number: str = Form(...), end_date: date = Form(...),
-           files: list[UploadFile] = File(default=[]), profile=Depends(require_module_access('renovaciones', operation=True))):
+           files: list[UploadFile] = File(default=[]), profile=Depends(require_module_access('renovaciones', operation=True)),
+           sura_policy_id: Annotated[str | None, Form()] = None, start_date: Annotated[date | None, Form()] = None,
+           client_id: Annotated[str | None, Form()] = None):
     with SessionLocal() as db:
-        policy = resolve_policy(db, insurer, type, policy_number, end_date, profile)
+        policy = resolve_policy(db, insurer, type, policy_number, end_date, profile, sura_policy_id, start_date, client_id)
         if not policy.client or not policy.client.drive_folder_id:
             raise HTTPException(409, MISSING)
         items = read_uploads(files)
@@ -114,7 +131,11 @@ def create(insurer: str = Form(...), type: str = Form(...), policy_number: str =
             try:
                 service = build_client_folder_drive_service()
                 folder = ensure_folder(service, policy)
-                policy.document_link = f"https://drive.google.com/drive/folders/{folder['id']}"
+                url = f"https://drive.google.com/drive/folders/{folder['id']}"
+                if sura_policy_id:
+                    db.merge(SuraRenewalFolder(policy_id=policy.id, start_date=start_date.isoformat(),
+                                               end_date=end_date.isoformat(), client_id=policy.client_id, url=url))
+                policy.document_link = url
                 db.commit()  # Keep the usable link even if a later upload fails.
                 results = upload_files(service, folder['id'], items) if items else []
                 return {'expediente_url': policy.document_link, 'folder_name': folder['name'], 'files': results}

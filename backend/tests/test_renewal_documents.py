@@ -36,3 +36,28 @@ def test_unsafe_or_agent_only_bundle_blocks_sending(files):
 def test_corrupt_and_oversized_archives_block_sending():
     with pytest.raises(UnsafeRenewalDocuments):customer_renewal_attachments([{'name':'bundle.zip','content':b'broken'}])
     with pytest.raises(UnsafeRenewalDocuments):customer_renewal_attachments([{'name':'bundle.zip','content':bundle({'C123.pdf':b'x'*100})}],max_bytes=10)
+
+
+def test_metlife_large_bundle_only_repacks_validated_customer_documents():
+    from services.renewal_documents import metlife_gmm_email_attachments, METLIFE_PAYMENT_GUIDE
+    files = {f'Factura_{i}.xml': str(i).encode() for i in range(160)}
+    source = bundle({**files, 'Comisiones.pdf': b'private', 'nested.zip': bundle({'Aviso_A.pdf': b'private'})})
+    result = metlife_gmm_email_attachments([
+        {'name': 'Caratula.pdf', 'content': b'policy'},
+        {'name': 'FACT.zip', 'content': source},
+    ])
+    assert [i['name'] for i in result] == ['Caratula.pdf', 'Documentos_de_renovacion.zip', METLIFE_PAYMENT_GUIDE.name]
+    with zipfile.ZipFile(io.BytesIO(result[1]['content'])) as archive:
+        assert {n: archive.read(n) for n in archive.namelist()} == files
+    assert len(metlife_gmm_email_attachments(result)) == 3
+
+
+def test_metlife_guide_counts_towards_count_and_unsafe_archive_still_fails():
+    from services.renewal_documents import metlife_gmm_email_attachments
+    files = {f'Factura_{i}.pdf': b'x' for i in range(100)}
+    assert len(metlife_gmm_email_attachments([{'name':'FACT.zip','content':bundle(files)}])) == 2
+    with pytest.raises(UnsafeRenewalDocuments, match='101 adjuntos'):
+        metlife_gmm_email_attachments([{'name':n, 'content':v} for n,v in files.items()])
+    for extra in ['../escape.pdf', 'script.exe', 'folder/Factura_1.pdf']:
+        with pytest.raises(UnsafeRenewalDocuments):
+            metlife_gmm_email_attachments([{'name':'FACT.zip','content':bundle({**files, extra:b'x'})}])

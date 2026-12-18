@@ -12,8 +12,8 @@ from urllib.parse import urlencode, urlsplit, parse_qsl
 from fastapi import HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from .config import settings, SCOPES
-from . import store, identity
+from .config import settings, SCOPES, DIRECTORY_CLIENT, DIRECTORY_SCOPES
+from . import store, identity, muse
 
 FLOW_COOKIE = 'taiico_mcp_flow'
 MANAGE_COOKIE = 'taiico_mcp_manage'
@@ -84,13 +84,21 @@ def form_page(mode, data):
     if mode == 'authorize':
         client = cfg.clients[data['client_id']]
         body += '<p>Conectar <strong>' + html.escape(client['name']) + '</strong> para usar los permisos seleccionados de tu CRM.</p>'
-        body += '<p>La aplicación podrá consultar los datos autorizados y añadir seguimientos de cobranza solo si autorizas ese permiso. No recibirá tu contraseña. La autorización dura hasta 30 días y puedes revocarla en Mis conexiones.</p><small>Retorno: ' + html.escape(data['redirect_uri']) + '</small>'
+        if data['client_id'] == DIRECTORY_CLIENT:
+            body += '<p>Esta conexión solo permite consultas. Tu contraseña permanece en TAIICO. Puedes revocar el acceso en Mis conexiones y la autorización vence en 30 días.</p>'
+        elif muse.client_scopes(client):
+            body += '<p>Solo se autoriza la función indicada. Muse no podrá consultar expedientes ni enviar WhatsApp desde el CRM. Revoca la conexión en Mis conexiones.</p>'
+        else:
+            body += '<p>La aplicación podrá consultar los datos autorizados y añadir seguimientos de cobranza o crear y asignar pendientes solo con los permisos correspondientes. No recibirá tu contraseña. La autorización dura hasta 30 días y puedes revocarla en Mis conexiones.</p><small>Retorno: ' + html.escape(data['redirect_uri']) + '</small>'
     body += '<form method="post"><input type="hidden" name="tx" value="' + tx + '">' + credentials_fields()
     if mode == 'authorize':
-        body += '<p>Puedes seleccionar todos los permisos aunque algunos no estén habilitados en tu perfil. El CRM limitará cada consulta y operación a tus permisos vigentes y a tu cartera. Si tu administrador habilita o retira un permiso, el cambio se aplicará también a esta conexión. Las funciones nuevas que no hayas autorizado requerirán una nueva autorización.</p>'
+        if muse.client_scopes(client):
+            body += '<p>Autorización individual de 30 días. Si autorizas registros, el texto quedará en el historial de los clientes de cartera directa para los usuarios con acceso al expediente. Revisa cada operación antes de confirmarla.</p><small>Retorno: '+html.escape(data['redirect_uri'])+'</small>'
+        else:
+            body += '<p>Puedes seleccionar todos los permisos aunque algunos no estén habilitados en tu perfil. El CRM limitará cada consulta y operación a tus permisos vigentes y a tu cartera. Si tu administrador habilita o retira un permiso, el cambio se aplicará también a esta conexión. Las funciones nuevas que no hayas autorizado requerirán una nueva autorización.</p>'
         body += '<fieldset><legend>Permisos que autorizas</legend>'
         for scope in data['scopes']:
-            body += '<label><input type="checkbox" name="approved_scope" value="'+html.escape(scope)+'" checked> '+html.escape(SCOPES[scope][0])+'</label>'
+            body += '<label><input type="checkbox" name="approved_scope" value="'+html.escape(scope)+'" checked> '+html.escape(muse.LABELS[scope] if scope in muse.LABELS else SCOPES[scope][0])+'</label>'
         body += '</fieldset><button name="decision" value="allow">Autorizar conexión</button><button name="decision" value="deny" formnovalidate>Cancelar</button>'
     else:
         body += '<button>Ver mis conexiones</button>'
@@ -101,19 +109,27 @@ def form_page(mode, data):
     return response
 
 
+def _target(data, client_id, cfg):
+    # OpenAI's submission portal can omit RFC 8707 resource. The directory
+    # client has exactly one audience. Reject any different explicit value.
+    return data.get('resource', cfg.resource if client_id == DIRECTORY_CLIENT else None)
+
+
 def begin_authorization(params):
     cfg = settings()
     client_id, redirect = params.get('client_id'), params.get('redirect_uri')
     client = cfg.clients.get(client_id)
     if not client or redirect not in client['redirect_uris']:
         raise HTTPException(400, 'Aplicación o URL de retorno no registrada.')
-    if params.get('response_type') != 'code' or params.get('resource') != cfg.resource:
+    if params.get('response_type') != 'code' or _target(params, client_id, cfg) != cfg.resource:
         raise HTTPException(400, 'Tipo de respuesta o recurso inválido.')
     challenge = params.get('code_challenge', '')
     if params.get('code_challenge_method') != 'S256' or not re.fullmatch(r'[A-Za-z0-9_-]{43}', challenge):
         raise HTTPException(400, 'Se requiere PKCE S256.')
-    scopes = sorted(set(params.get('scope', 'profile:read').split()))
-    if not scopes or not set(scopes) <= SCOPES.keys():
+    dedicated=muse.client_scopes(client)
+    scopes=sorted(set(params.get('scope',next(iter(dedicated),'profile:read')).split()))
+    allowed = DIRECTORY_SCOPES if client_id == DIRECTORY_CLIENT else (dedicated or SCOPES.keys())
+    if not scopes or not set(scopes) <= allowed:
         raise HTTPException(400, 'Permisos no admitidos.')
     state = params.get('state', '')
     if len(state) > 2048:
@@ -149,7 +165,19 @@ def redirect_to(data, **params):
     if data['state']:
         values.append(('state',data['state']))
     parsed = urlsplit(data['redirect_uri'])
-    return headers(RedirectResponse(parsed._replace(query=urlencode(values)).geturl(), status_code=303))
+    destination = parsed._replace(query=urlencode(values)).geturl()
+    if data['client_id'] == DIRECTORY_CLIENT:
+        # End the credential POST at TAIICO. The portal callback can redirect
+        # again to Platform, outside the exact form-action allowlist.
+        target = html.escape(destination, quote=True)
+        response = headers(HTMLResponse(
+            '<!doctype html><html lang="es"><meta charset="utf-8">'
+            '<meta name="referrer" content="no-referrer">'
+            '<meta http-equiv="refresh" content="0;url=' + target + '">'
+            '<title>TAIICO CRM</title><a rel="noreferrer" href="' + target +
+            '">Continuar a ChatGPT</a></html>'))
+        return response
+    return headers(RedirectResponse(destination, status_code=303))
 
 
 def authorize(form, browser):
@@ -170,6 +198,7 @@ def authorize(form, browser):
     # Consent is an upper bound; current CRM permissions are enforced on every tool call.
     if not approved or not approved <= set(data['scopes']):
         raise HTTPException(403, 'Selecciona al menos un permiso solicitado por la aplicación.')
+    tag=muse.verify(client,profile,approved,tag)
     grant_id = store.random_token()
     with store.transaction() as db:
         consume_form(db, tx)
@@ -188,7 +217,10 @@ def live_grant(grant):
     cfg = settings()
     if grant['client_id'] not in cfg.clients or grant['resource'] != cfg.resource:
         raise HTTPException(401, 'Aplicación o recurso no autorizado.')
+    if grant['client_id'] == DIRECTORY_CLIENT and not set(grant['scopes'].split()) <= DIRECTORY_SCOPES:
+        raise HTTPException(401, 'Permisos no disponibles en el directorio.')
     profile, tag = identity.identity(grant['username'])
+    tag=muse.verify(cfg.clients[grant['client_id']],profile,grant['scopes'].split(),tag)
     if not hmac.compare_digest(tag, grant['credential_tag']):
         raise HTTPException(401, 'Las credenciales cambiaron; vuelve a conectar la aplicación.')
     return profile
@@ -207,7 +239,7 @@ def exchange(form):
     client_id = form.get('client_id','')
     if client_id not in cfg.clients:
         return oauth_error('invalid_client',401)
-    if form.get('resource') != cfg.resource:
+    if _target(form, client_id, cfg) != cfg.resource:
         return oauth_error('invalid_target')
     kind = {'authorization_code':'code', 'refresh_token':'refresh'}.get(form.get('grant_type'))
     if not kind:

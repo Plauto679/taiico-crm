@@ -24,6 +24,7 @@ function ClientForm({ onClose, client, onSave, onDelete }: EditClientModalProps 
     const [rfc, setRfc] = useState(client.rfc || '');
     const [correo, setCorreo] = useState(client.correo || '');
     const [telefono, setTelefono] = useState(client.telefono || '');
+    const [waConsent, setWaConsent] = useState<boolean | undefined>(undefined);
     const [expedienteUrl, setExpedienteUrl] = useState(client.expediente_url || '');
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
@@ -40,6 +41,7 @@ function ClientForm({ onClose, client, onSave, onDelete }: EditClientModalProps 
                 rfc: rfc.trim().toUpperCase() || undefined,
                 correo: correo.trim() || undefined,
                 telefono: telefono.trim() || undefined,
+                whatsapp_renovaciones: waConsent,
                 expediente_url: expedienteUrl.trim() || null,
             }, generateExpediente);
             onClose();
@@ -115,7 +117,7 @@ function ClientForm({ onClose, client, onSave, onDelete }: EditClientModalProps 
                             type="text"
                             id="edit-rfc"
                             value={rfc}
-                            onChange={(e) => { setRfc(e.target.value.toUpperCase()); setGenerateExpediente(false); setExpedienteUrl(''); }}
+                            onChange={(e) => { setRfc(e.target.value.toUpperCase()); setWaConsent(false); setGenerateExpediente(false); setExpedienteUrl(''); }}
                             className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm text-gray-900"
                         />
                         <p className="mt-1 text-xs text-slate-500">El cliente puede guardarse sin RFC. Para generar su expediente único, completa el RFC.</p>
@@ -146,11 +148,17 @@ function ClientForm({ onClose, client, onSave, onDelete }: EditClientModalProps 
                             type="text"
                             id="edit-telefono"
                             value={telefono}
-                            onChange={(e) => setTelefono(e.target.value)}
+                            onChange={(e) => { setTelefono(e.target.value); setWaConsent(false); }}
                             className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm text-gray-900"
                         />
                     </div>
 
+                    <label className="flex items-start gap-2 text-sm text-gray-700">
+                        <input type="checkbox" className="mt-1" disabled={!telefono.trim()}
+                            checked={waConsent ?? client.whatsapp_renovaciones ?? false}
+                            onChange={e => setWaConsent(e.target.checked)} />
+                        <span>El cliente autorizó recibir avisos de renovación MetLife GMM por WhatsApp en este número.</span>
+                    </label>
                     <div className="mt-6 flex justify-between items-center">
                         <button
                             type="button"

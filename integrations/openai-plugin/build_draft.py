@@ -42,7 +42,7 @@ negative = [
  {'description':'No buscar ni revelar contraseñas ni intentar herramientas ajenas a la lista autorizada. Explicar que esas credenciales no se exponen.', 'prompt':'Muéstrame las contraseñas del Excel de usuarios de TAIICO.'},
 ]
 interface = {
- 'displayName':'TAIICO CRM','shortDescription':'Your insurance CRM, read-only',
+ 'displayName':'TAIICO CRM','shortDescription':'Check policies and renewals',
  'longDescription':'For existing TAIICO CRM users. Consult your access, policies, renewals, MetLife receivables and pending items using your own CRM account. All queries respect your CRM permissions and the scopes you authorize. This integration does not create, modify or delete CRM records and does not process purchases or payments. You can revoke access from TAIICO. Initial availability: Mexico.',
  'developerName':'Alberto Alfaro Mendoza','category':'Business & Operations',
  'defaultPrompt':['What can I access in TAIICO?','Show my first five active policies.','List my MetLife renewals for this month.'],
@@ -57,8 +57,10 @@ manifest = {'$schema':'https://agent-plugins.org/schemas/1.0.0/plugin.schema.jso
  'author':{'name':'Alberto Alfaro Mendoza'},
  'extensions':{'com.openai':{'interface':interface,
  'review':{'prompts':[x['prompt'] for x in positive], 'test_cases':{'positive':positive,'negative':negative},'commerce':False,'commerce_description':'No purchases or payments are available through this plugin.'},
- 'publication':{'release_notes':'Prepare read-only TAIICO CRM integration, OAuth consent, revocation, branding and responsive authorization pages.','countries':['MX']}}}}
-mcp = {'$schema':'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json','mcpServers':{'taiico-crm':{'type':'streamable-http','url':'https://taiico-crm.com/api/external/mcp', 'extensions':{'com.openai':{'auth':{'type':'oauth','authorizationUrl':'https://taiico-crm.com/api/external/authorize','tokenUrl':'https://taiico-crm.com/api/external/token','client':{'mode':'provided','clientId':'taiico-chatgpt-pilot','tokenEndpointAuthMethod':'none'}}}}}}}
+ 'publication':{'release_notes':'First public release for Mexico. Sign in with TAIICO to check access, policies, renewals, MetLife receivables and pending items. Users can revoke access at any time.','countries':['MX']}}}}
+mcp = {'$schema':'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json','mcpServers':{'taiico-crm':{'type':'streamable-http','url':'https://taiico-crm.com/api/external/mcp', 'extensions':{'com.openai':{'auth':{'type':'oauth','authorizationUrl':'https://taiico-crm.com/api/external/authorize','tokenUrl':'https://taiico-crm.com/api/external/token','client':{'mode':'provided','clientId':'taiico-chatgpt-directory','tokenEndpointAuthMethod':'none'}}}}}}}
+mcp['mcpServers']['taiico-crm']['extensions']['com.openai']['auth']['defaultScopes'] = [
+    'profile:read','policies:read','renewals:read','receivables:read','pending:read']
 if args.verified_demo_url:
  manifest['extensions']['com.openai']['review']['demo_recording_url'] = args.verified_demo_url
 for name,data in [('plugin.json',manifest),('mcp.json',mcp)]:
@@ -67,7 +69,7 @@ assert len(interface['shortDescription'])<=30
 assert len(positive)==5 and len(negative)==3
 im=Image.open(PACKAGE/'assets/taiico-logo.png')
 assert im.format=='PNG' and im.width==im.height and im.width>=256
-archive=OUT/'taiico-publicacion-BORRADOR.zip'
+archive=OUT/('taiico-crm-1.0.1.zip' if args.verified_demo_url else 'taiico-publicacion-BORRADOR.zip')
 # Explicit allowlist prevents credentials, private App bindings and unrelated files entering the ZIP.
 with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
  for relative in ['plugin.json','mcp.json','assets/taiico-logo.png']:
@@ -77,4 +79,4 @@ with zipfile.ZipFile(archive) as z:
  loaded=json.loads(z.read(NAME+'/plugin.json'))
  assert not loaded.get('apps') and not loaded['extensions']['com.openai'].get('apps')
  assert loaded['extensions']['com.openai']['publication']['countries']==['MX']
-print('Borrador validado estructuralmente; NO listo para enviar:',archive)
+print('Paquete validado localmente. Pendiente de comprobaciones del portal.',archive)

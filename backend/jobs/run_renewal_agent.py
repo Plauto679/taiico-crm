@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import fcntl
 import json
 import mimetypes
@@ -18,8 +19,15 @@ REPOSITORY_ROOT = BACKEND_DIR.parent
 sys.path.insert(0, str(BACKEND_DIR))
 load_dotenv(BACKEND_DIR / ".env", override=True)
 
+from services.metlife_session_events import record as session_event
+from services.metlife_renewal_outcomes import (
+    EMPTY_MESSAGE, ERROR, LABELS, MANUAL, MISSING, PENDING, SENT,
+    due_for_retry, save_outcome, search_outcome,
+)
 from adapters.metlife_gmm_portal import (  # noqa: E402
     MetLifeGmmPortalAdapter,
+    chrome_cdp_url, chrome_server_ready, METLIFE_CLIENTES_BETA_URL,
+    chrome_operation_lock, stable_chrome_profile_dir,
     MetLifeGmmPortalTask,
     MetLifeGmmPortalResult,
     result_to_dict,
@@ -82,9 +90,9 @@ DEFAULT_INTERNAL_RECIPIENTS = (
 MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024
 MAX_ATTACHMENT_COUNT = 100
 
-# This daily job intentionally has no WhatsApp dependency. Re-enabling WhatsApp
-# requires an explicit code change and review, not merely refreshing a token.
-WHATSAPP_ENABLED = False
+from services import renewal_whatsapp
+
+WHATSAPP_ENABLED = renewal_whatsapp.active()
 
 AUTOMATION_PROTECTED_RENEWAL_STATUSES = {
     "renovado automatico",
@@ -176,7 +184,9 @@ def read_state(path: Path) -> dict:
 def write_state(path: Path, state: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+    with open(temporary, "w", opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
+        json.dump(state, out, ensure_ascii=False, indent=2)
+        out.write("\n")
     temporary.replace(path)
 
 
@@ -280,7 +290,7 @@ def summary_body(
     lines.extend(
         [
             "",
-            "WhatsApp: desactivado para esta automatización.",
+            "WhatsApp sujeto a plantilla aprobada y autorización del número." if WHATSAPP_ENABLED else "WhatsApp desactivado.",
             "",
             "Saludos,",
             "TAIICO OS",
@@ -601,13 +611,14 @@ def selected_tasks(
         }
         for task in tasks:
             db.expunge(task)
+        effective_process_date = process_date or local_now().date()
         eligible_tasks = [
             task
             for task in tasks
             if task.id not in protected_task_ids
+            and due_for_retry(task, effective_process_date)
             and (str(task.policy_number).strip(), task.renewal_deadline) not in protected_policy_periods
         ]
-        effective_process_date = process_date or local_now().date()
         return sorted(
             eligible_tasks,
             key=lambda task: task_processing_order(
@@ -707,6 +718,8 @@ def persist_result(
     delivery_succeeded: bool,
     renewal_status: str | None = None,
     error: str | None = None,
+    outcome: str | None = None,
+    outcome_date: date | None = None,
 ) -> None:
     db = SessionLocal()
     try:
@@ -721,10 +734,14 @@ def persist_result(
             result_data.get("steps") or [],
         )
         run.processed_count += 1
-        if delivery_succeeded:
+        outcome = outcome or (SENT if delivery_succeeded else ERROR)
+        save_outcome(task, outcome, outcome_date or local_now().date())
+        if outcome == SENT:
             run.succeeded_count += 1
-        else:
+        elif outcome == ERROR:
             run.failed_count += 1
+        elif outcome in (MANUAL, MISSING):
+            run.escalated_count += 1
 
         if retrieval_succeeded:
             expediente_link = result_data.get("drive_folder_link")
@@ -741,7 +758,7 @@ def persist_result(
             update_crm_renewal_fields(db, task, expediente_link, renewal_status)
         else:
             task.status = "queued"
-            task.last_error = (
+            task.last_error = None if outcome != ERROR else (
                 error
                 or result_data.get("error_message")
                 or "Error desconocido"
@@ -763,12 +780,15 @@ def finish_run(
         run = db.get(PolicyDocumentRetrievalRun, run_id)
         if run is None:
             raise RuntimeError(f"No se encontró la corrida {run_id}")
+        counts = Counter(item.get("outcome") or ("skipped" if item["status"] == "completed" else ERROR)
+                         for item in results)
+        wa_counts = Counter(item["whatsapp"]["status"] for item in results if item.get("whatsapp"))
         run.status = (
             "aborted"
             if aborted
             else (
                 "completed_with_errors"
-                if any(item["status"] != "completed" for item in results)
+                if counts[ERROR]
                 else "completed"
             )
         )
@@ -776,14 +796,18 @@ def finish_run(
         run.metadata_json = {
             **(run.metadata_json or {}),
             "results": results,
+            "outcome_counts": {code: counts[code] for code in LABELS},
+            "whatsapp_counts": dict(wa_counts),
         }
         db.commit()
         summary = {
             "run_id": run.id,
             "status": run.status,
             "selected": run.selected_count,
-            "succeeded": run.succeeded_count,
-            "failed": run.failed_count,
+            "succeeded": counts[SENT],
+            "failed": counts[ERROR],
+            "outcome_counts": {code: counts[code] for code in LABELS},
+            "whatsapp_counts": dict(wa_counts),
             "aborted": aborted,
         }
     finally:
@@ -796,16 +820,17 @@ def finish_run(
         "",
         f"Fecha de proceso: {process_date.isoformat()}",
         f"Pólizas planeadas: {summary['selected']}",
-        f"Gestiones completadas (envío o conciliación): {summary['succeeded']}",
-        f"Errores / pendientes: {summary['failed']}",
+        *(f"{label}: {counts[code]}" for code, label in LABELS.items()),
+        f"Omitidas por protección previa: {counts['skipped']}",
         f"Proceso abortado: {'sí' if aborted else 'no'}",
-        "WhatsApp: desactivado; no se intentaron mensajes.",
+        (f"WhatsApp · {wa_counts['accepted']} aceptados por Meta, {wa_counts['skipped']} omitidos, "
+         f"{wa_counts['failed']} fallidos y {wa_counts['uncertain']} sin confirmar."),
         "",
         "Resultado:",
     ]
     for item in results:
         lines.append(
-            f"{item['policy']} | {item['client']} | {item['status']} | "
+            f"{item['policy']} | {item['client']} | {LABELS.get(item.get('outcome'), 'Omitida' if item['status'] == 'completed' else LABELS[ERROR])} | "
             f"{item.get('detail', '')}"
         )
     lines.extend(["", "Saludos,", "TAIICO OS"])
@@ -859,6 +884,10 @@ def is_portal_failure(result_data: dict) -> bool:
     return any(
         item.get("step_name")
         in {
+            "collection_open_new_portal",
+            "collection_authenticate",
+            "collection_open_clientes_beta",
+            "collection_read_paid_until",
             "open_browser",
             "authenticate_portal",
             "clientes_beta",
@@ -927,6 +956,16 @@ def run_portal_with_browser_recovery(operation, *, policy: str, portal: str):
     return recovered
 
 
+def collection_note(check, deadline):
+    """Only a verified date can flag a possible gap. Do not infer unpaid receipts."""
+    if not check or check.status != "completed" or not check.paid_until:
+        return "Cobranza sin verificar."
+    note = f"Pagado hasta {check.paid_until.isoformat()}."
+    if check.paid_until < deadline:
+        note += " Revisar recibos en Cobranza. Pago hasta el vencimiento sin confirmar."
+    return note
+
+
 def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tuple[dict, bool]:
     task = update_task_attempt(task_id)
     started = time.monotonic()
@@ -961,6 +1000,8 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
         persist_recovered_rfc(task.id, recovered_rfc)
         task.rfc = recovered_rfc
 
+    if needs_verification(result):
+        return verification_result()
     old_portal_detail = result.error_message or result.status
     if result.status != "completed":
         emit(
@@ -984,7 +1025,7 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
             )
         else:
             new_result = run_portal_with_browser_recovery(
-                lambda: MetLifeGmmPortalAdapter(headless=False).run(
+                lambda: MetLifeGmmPortalAdapter(headless=False, **operator_options()).run(
                     MetLifeGmmPortalTask(
                         id=task.id,
                         policy_number=task.policy_number,
@@ -1000,6 +1041,8 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
                 policy=task.policy_number,
                 portal="clientes_beta",
             )
+        if needs_verification(new_result):
+            return verification_result()
         new_data = result_to_dict(new_result)
         new_data["steps"] = [
             *(data.get("steps") or []),
@@ -1013,6 +1056,17 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
             policy=task.policy_number,
             status=result.status,
         )
+
+    if result.status == PENDING:
+        today = local_now().date()
+        retry = (today + timedelta(days=1)).isoformat()
+        persist_result(run_id, task.id, data, retrieval_succeeded=False,
+                       delivery_succeeded=False, outcome=PENDING, outcome_date=today)
+        emit("documents_pending", policy=task.policy_number, retry_on=retry)
+        return {"policy": task.policy_number, "client": task.client_name or "-",
+                "status": PENDING, "outcome": PENDING, "retry_on": retry,
+                "detail": f"{EMPTY_MESSAGE}. {collection_note(prechecked_collection, task.renewal_deadline)} "
+                          f"Reintento programado para {retry}."}, False
 
     if result.status != "completed":
         detail = (
@@ -1045,11 +1099,13 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
                     collection_result = run_portal_with_browser_recovery(
                         lambda: check_metlife_gmm_collection(
                             collection_task,
-                            headless=False,
+                            headless=False, **operator_options(),
                         ),
                         policy=task.policy_number,
                         portal="collection",
                     )
+                if needs_verification(collection_result):
+                    return verification_result()
                 collection_data = collection_result_to_dict(collection_result)
                 data["steps"] = [
                     *(data.get("steps") or []),
@@ -1068,6 +1124,8 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
                         f"{detail} | Cobranza: Pagado Hasta "
                         f"{paid_until.strftime('%d/%m/%Y')}"
                     )
+                    if paid_until < task.renewal_deadline:
+                        detail += " | Revisar recibos en Cobranza. Pago hasta el vencimiento sin confirmar."
                     if manual_review_assigned:
                         detail += " | CRM: Revision Manual Necesaria"
                 else:
@@ -1107,18 +1165,25 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
         ):
             manual_review_assigned = persist_manual_review(task.id, detail)
             detail += " | CRM: Revision Manual Necesaria; no localizada en ambos portales"
+        outcome = search_outcome(data)
+        if outcome == MANUAL and not manual_review_assigned:
+            manual_review_assigned = persist_manual_review(task.id, detail)
+        if manual_review_assigned and outcome != MISSING:
+            outcome = MANUAL
         persist_result(
             run_id,
             task.id,
             data,
+            outcome=outcome,
             retrieval_succeeded=False,
             delivery_succeeded=False,
             error=detail,
         )
         record_action(
             task=task,
-            status="failed",
+            status="failed" if outcome == ERROR else outcome,
             output={
+                "outcome": outcome,
                 "adapter_result": result.status,
                 "error": detail,
                 "collection_check": collection_data,
@@ -1126,13 +1191,14 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
             },
             duration_ms=int((time.monotonic() - started) * 1000),
         )
-        emit("task_failed", policy=task.policy_number, detail=detail)
+        emit("task_failed" if outcome == ERROR else outcome, policy=task.policy_number, detail=detail)
         return {
             "policy": task.policy_number,
             "client": task.client_name or "-",
-            "status": "failed",
+            "status": "failed" if outcome == ERROR else outcome,
+            "outcome": outcome,
             "detail": detail,
-        }, is_portal_failure(data) and not collection_handled_failure
+        }, outcome == ERROR and is_portal_failure(data) and not collection_handled_failure
 
     delivery_steps: list[dict] = []
     try:
@@ -1245,14 +1311,9 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
                 },
             )
         )
-        delivery_steps.append(
-            step(
-                "send_whatsapp",
-                "skipped",
-                started_at=datetime.utcnow(),
-                metadata={"reason": "disabled_by_automation_policy"},
-            )
-        )
+        wa_started = datetime.utcnow()
+        wa = renewal_whatsapp.notify(task, delivery_mode, agent_code, recipients)
+        delivery_steps.append(step("send_whatsapp", wa["status"], started_at=wa_started, metadata=wa))
         data["steps"] = [*(data.get("steps") or []), *delivery_steps]
         persist_result(
             run_id,
@@ -1260,6 +1321,7 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
             data,
             retrieval_succeeded=True,
             delivery_succeeded=True,
+            outcome=MANUAL if delivery_mode == "internal_missing_client_email" else SENT,
             renewal_status=renewal_status,
         )
         output = {
@@ -1272,10 +1334,7 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
             "cc": cc_recipients,
             "attachments": len(attachments),
             "adapter_result": result.status,
-            "whatsapp": {
-                "enabled": WHATSAPP_ENABLED,
-                "status": "skipped",
-            },
+            "whatsapp": wa,
         }
         record_action(
             task=task,
@@ -1286,24 +1345,27 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
         detail = (
             (
                 f"Sin correo cliente; expediente a equipo interno; "
-                f"{len(attachments)} adjuntos; WhatsApp omitido"
+                f"{len(attachments)} adjuntos"
             )
             if delivery_mode == "internal_missing_client_email"
             else (
-                f"Correo al agente {recipients[0]}; {len(attachments)} adjuntos; "
-                "WhatsApp omitido"
+                f"Correo al agente {recipients[0]}; {len(attachments)} adjuntos"
             )
             if delivery_mode == "agent"
             else (
-                f"Correo a {client_email}; {len(attachments)} adjuntos; "
-                "WhatsApp omitido"
+                f"Correo a {client_email}; {len(attachments)} adjuntos"
             )
         )
+        wa_status = {"accepted": "aceptado por Meta", "skipped": "omitido",
+                     "failed": "fallido", "uncertain": "sin confirmar"}[wa["status"]]
+        detail += f" · WhatsApp {wa_status}" + (f" ({wa['reason']})" if wa.get("reason") else "")
         emit("task_completed", policy=task.policy_number, detail=detail)
         return {
             "policy": task.policy_number,
             "client": task.client_name or "-",
             "status": "completed",
+            "whatsapp": wa,
+            "outcome": MANUAL if delivery_mode == "internal_missing_client_email" else SENT,
             "detail": detail,
         }, False
     except SmtpDeliveryUncertainError as exc:
@@ -1323,6 +1385,7 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
             data,
             retrieval_succeeded=True,
             delivery_succeeded=False,
+            outcome=MANUAL,
             error=detail,
         )
         record_action(
@@ -1340,6 +1403,7 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
             "policy": task.policy_number,
             "client": task.client_name or "-",
             "status": "delivery_uncertain",
+            "outcome": MANUAL,
             "detail": detail,
         }, False
     except Exception as exc:
@@ -1359,6 +1423,7 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
             data,
             retrieval_succeeded=True,
             delivery_succeeded=False,
+            outcome=MANUAL if isinstance(exc, AgentContactResolutionError) else ERROR,
             renewal_status=(
                 "Revision Manual Necesaria"
                 if isinstance(exc, AgentContactResolutionError)
@@ -1381,6 +1446,7 @@ def process_one(run_id: str, task_id: str, *, prechecked_collection=None) -> tup
             "policy": task.policy_number,
             "client": task.client_name or "-",
             "status": "delivery_failed",
+            "outcome": MANUAL if isinstance(exc, AgentContactResolutionError) else ERROR,
             "detail": detail,
         }, False
 
@@ -1400,7 +1466,9 @@ def process_one_reconciled(run_id: str, task_id: str) -> tuple[dict, bool]:
         id=task.id, policy_number=task.policy_number, rfc=task.rfc or "",
         client_name=task.client_name, renewal_deadline=task.renewal_deadline,
         original_policy_number=task.original_policy_number,
-    ), headless=False)
+    ), headless=False, **operator_options())
+    if needs_verification(check):
+        return verification_result()
     evidence = collection_result_to_dict(check)
     succeeded = check.status == "completed" and check.paid_until is not None
     persist_collection_check(task.id, paid_until=check.paid_until or COLLECTION_FAILURE_DATE,
@@ -1410,20 +1478,24 @@ def process_one_reconciled(run_id: str, task_id: str) -> tuple[dict, bool]:
             run = db.get(PolicyDocumentRetrievalRun, run_id)
             persist_adapter_steps(db, run_id, task.id, evidence.get("steps") or [])
             run.processed_count += 1
-            run.succeeded_count += 1
+            run.escalated_count += 1
+            save_outcome(db.get(PolicyDocumentRetrievalTask, task.id), MANUAL, local_now().date())
             db.add(AgentAction(agent_name="renewal_agent", action_type="renewal_reconciliation",
                 status="completed", input_payload={"task_id": task.id, "policy_number": task.policy_number},
                 output_payload=evidence))
             db.commit()
         return {"policy": task.policy_number, "client": task.client_name or "-", "status": "completed",
-                "detail": f"Cobranza verificada hasta {check.paid_until}; sin envío. Revisar vigencia contractual."}, False
+                "outcome": MANUAL, "detail": f"Cobranza verificada hasta {check.paid_until}; sin envío. Revisar vigencia contractual."}, False
     if not succeeded and (is_portal_failure(evidence) or any(
         marker in str(check.error_message or "").lower() for marker in ("mfa_required", "operator_action_required")
     )):
+        outcome = search_outcome(evidence)
+        if outcome == MANUAL:
+            persist_manual_review(task.id, check.error_message)
         persist_result(run_id, task.id, evidence, retrieval_succeeded=False,
-                       delivery_succeeded=False, error=check.error_message)
-        return {"policy": task.policy_number, "client": task.client_name or "-", "status": "failed",
-                "detail": check.error_message or "Cobranza no disponible"}, True
+                       delivery_succeeded=False, error=check.error_message, outcome=outcome)
+        return {"policy": task.policy_number, "client": task.client_name or "-", "status": "failed" if outcome == ERROR else outcome,
+                "outcome": outcome, "detail": check.error_message or "Cobranza no disponible"}, outcome == ERROR
     return process_one(run_id, task_id, prechecked_collection=check)
 
 
@@ -1431,6 +1503,7 @@ def process_one_subprocess(run_id: str, task_id: str) -> tuple[dict, bool]:
     command = [
         sys.executable,
         str(Path(__file__).resolve()),
+        "--pause-on-mfa",
         "--process-task-run-id",
         run_id,
         "--process-task-id",
@@ -1478,6 +1551,114 @@ def process_one_subprocess(run_id: str, task_id: str) -> tuple[dict, bool]:
     return item, portal_failure
 
 
+PAUSE_ON_MFA = False
+MFA_RECIPIENTS = ("pamela.alfaro@taiico.com", "alberto.alfaro@taiico.com")
+
+
+def notify_verification(recipient, *, legacy=False):
+    send_email_smtp(
+        subject="Renovaciones MetLife GMM en pausa · Verificación requerida",
+        body=(
+            "MetLife pidió verificar la sesión. El lote está en pausa.\n\n"
+            "En la computadora del agente, abre la ventana de MetLife en Chrome. "
+            "Completa la verificación allí con un método autorizado por MetLife. "
+            "Si solo aparece el correo de Pamela, se necesita su intervención. "
+            "Si el código venció, solicita otro desde el portal. "
+            "No respondas a este correo con el código.\n\n"
+            "Deja abierta la ventana al terminar. "
+            + ("Esta ejecución anterior espera hasta tres minutos. Si se detiene, revisa el lote."
+               if legacy else "El agente continuará desde la póliza pendiente sin reiniciar el lote.")
+        ),
+        recipients=[recipient], cc_recipients=[], settings=renewal_smtp_settings(),
+        respect_agent_preferences=False,
+    )
+
+
+def notify_running_worker():
+    for recipient in MFA_RECIPIENTS:
+        try:
+            notify_verification(recipient, legacy=True)
+        except Exception as exc:
+            emit("mfa_notice_failed", error=type(exc).__name__)
+
+
+def operator_options():
+    # A parent already running an earlier version still enforces a 600 s task timeout.
+    return {} if PAUSE_ON_MFA else {"operator_wait_seconds": 180, "on_verification": notify_running_worker}
+
+
+def needs_verification(result):
+    return PAUSE_ON_MFA and "mfa_required" in str(result.error_message or "").lower()
+
+
+def verification_result():
+    return {"status": "waiting_for_operator", "detail": "MFA_REQUIRED"}, False
+
+
+def verified_session():
+    """Check the persistent browser only. Do not initiate another login or request a code."""
+    from playwright.sync_api import sync_playwright
+    if not chrome_server_ready():
+        return False
+    with chrome_operation_lock(stable_chrome_profile_dir()), sync_playwright() as pw:
+        browser = pw.chromium.connect_over_cdp(chrome_cdp_url(), timeout=5000)
+        for page in browser.contexts[0].pages:
+            if not page.url.startswith("https://agentes.metlife.mx/"):
+                continue
+            if page.locator("#searchName").is_visible():
+                return True
+            body = page.locator("body").inner_text(timeout=2000)
+            if "Mi perfil" in body or "Clientes Beta" in body:
+                page.goto(METLIFE_CLIENTES_BETA_URL, wait_until="domcontentloaded", timeout=30000)
+                page.locator("#searchName").wait_for(state="visible", timeout=15000)
+                return True
+    return False
+
+
+def mark_verification(run_id, paused):
+    with SessionLocal() as db:
+        batch = db.get(PolicyDocumentRetrievalRun, run_id)
+        if not batch or batch.completed_at is not None:
+            raise RuntimeError("El lote de renovaciones ya no está activo")
+        batch.status = "waiting_for_operator" if paused else "started"
+        db.commit()
+
+
+def wait_for_verification(checkpoint):
+    path = state_path()
+    def save():
+        write_state(path, checkpoint)
+
+    save()
+    mark_verification(checkpoint["run_id"], True)
+    emit("batch_paused_mfa", run_id=checkpoint["run_id"])
+    retry_at = 0
+    while True:
+        if time.monotonic() >= retry_at:
+            for recipient in MFA_RECIPIENTS:
+                if recipient in checkpoint["notified"]:
+                    continue
+                try:
+                    notify_verification(recipient)
+                except Exception as exc:
+                    emit("mfa_notice_failed", error=type(exc).__name__)
+                else:
+                    checkpoint["notified"].append(recipient)
+                    save()
+            retry_at = time.monotonic() + 300
+        try:
+            if verified_session():
+                break
+        except Exception as exc:
+            emit("mfa_session_unavailable", error=type(exc).__name__)
+        time.sleep(10)
+    mark_verification(checkpoint["run_id"], False)
+    write_state(path, {k: checkpoint[k] for k in ("last_started_date", "last_started_at", "run_id")}
+                | {"status": "running", "whatsapp_enabled": WHATSAPP_ENABLED})
+    session_event("access_confirmed_after_mfa")
+    emit("batch_resumed_mfa", run_id=checkpoint["run_id"])
+
+
 def execute_batch(
     now: datetime,
     *,
@@ -1514,11 +1695,27 @@ def execute_batch(
         whatsapp_enabled=WHATSAPP_ENABLED,
     )
 
-    results: list[dict] = []
-    consecutive_portal_failures = 0
+    return process_queue(run_id, [task.id for task in tasks], [], now.date())
+
+
+def process_queue(run_id, remaining, results, process_date, consecutive_portal_failures=0):
     aborted = False
-    for task in tasks:
-        item, portal_failure = process_one_subprocess(run_id, task.id)
+    for index, task_id in enumerate(remaining):
+        while True:
+            item, portal_failure = process_one_subprocess(run_id, task_id)
+            if item.get("status") != "waiting_for_operator":
+                break
+            state = read_state(state_path())
+            checkpoint = {
+                "status": "waiting_for_operator", "run_id": run_id,
+                "last_started_date": state.get("last_started_date", process_date.isoformat()),
+                "last_started_at": state.get("last_started_at", local_now().isoformat()),
+                "process_date": process_date.isoformat(), "paused_at": local_now().isoformat(),
+                "remaining": remaining[index:], "results": results, "notified": [],
+                "consecutive_failures": consecutive_portal_failures,
+                "whatsapp_enabled": WHATSAPP_ENABLED,
+            }
+            wait_for_verification(checkpoint)
         results.append(item)
         consecutive_portal_failures = (
             consecutive_portal_failures + 1 if portal_failure else 0
@@ -1549,7 +1746,7 @@ def execute_batch(
         run_id,
         results,
         aborted=aborted,
-        process_date=now.date(),
+        process_date=process_date,
     )
 
 
@@ -1578,8 +1775,9 @@ def run(
         state = read_state(path)
         # An explicit range is an extraordinary execution request and does not
         # depend on the daily schedule (equivalent to --force for eligibility).
+        paused = state.get("status") == "waiting_for_operator"
         due = (
-            force
+            paused or force
             or start_date is not None
             or should_run(now, state.get("last_started_date"))
         )
@@ -1620,15 +1818,19 @@ def run(
             "status": "running",
             "whatsapp_enabled": WHATSAPP_ENABLED,
         }
-        write_state(path, started_state)
         try:
-            result = execute_batch(
-                now,
-                limit=limit,
-                start_date=start_date,
-                end_date=end_date,
-            )
+            if paused:
+                started_state.update(last_started_date=state["last_started_date"],
+                                     last_started_at=state["last_started_at"])
+                wait_for_verification(state)
+                result = process_queue(state["run_id"], state["remaining"], state["results"],
+                                       date.fromisoformat(state["process_date"]), state["consecutive_failures"])
+            else:
+                write_state(path, started_state)
+                result = execute_batch(now, limit=limit, start_date=start_date, end_date=end_date)
         except Exception as exc:
+            if read_state(path).get("status") == "waiting_for_operator":
+                raise
             failed_state = {
                 **started_state,
                 "status": "failed",
@@ -1647,7 +1849,7 @@ def run(
                         "El proceso diario de renovaciones falló y no se "
                         "reintentará automáticamente hoy para evitar duplicados.\n\n"
                         f"Detalle: {exc}\n\n"
-                        "WhatsApp permaneció desactivado.\n\n"
+                        "Revisar los comprobantes de envío antes de reintentar.\n\n"
                         "Saludos,\nTAIICO OS"
                     ),
                     recipients=internal_recipients(),
@@ -1671,6 +1873,8 @@ def run(
                 "selected": result["selected"],
                 "succeeded": result["succeeded"],
                 "failed": result["failed"],
+                "outcome_counts": result.get("outcome_counts", {}),
+                "whatsapp_counts": result.get("whatsapp_counts", {}),
                 "aborted": result["aborted"],
             },
         )
@@ -1684,10 +1888,13 @@ def main() -> int:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--start-date", type=date.fromisoformat)
     parser.add_argument("--end-date", type=date.fromisoformat)
+    parser.add_argument("--pause-on-mfa", action="store_true")
     parser.add_argument("--process-task-run-id")
     parser.add_argument("--process-task-id")
     arguments = parser.parse_args()
     if arguments.process_task_run_id and arguments.process_task_id:
+        global PAUSE_ON_MFA
+        PAUSE_ON_MFA = arguments.pause_on_mfa
         item, portal_failure = process_one_reconciled(
             arguments.process_task_run_id,
             arguments.process_task_id,

@@ -22,6 +22,7 @@ interface EditStatusModalProps {
     endDate: string;
     prepareMailDraft?: (target: 'client' | 'agent' | 'prospector', email: string) => Promise<RenewalMailDraft>;
     documentReadOnly?: boolean;
+    suraFolder?: { sura_policy_id: string; start_date: string; client_id: string };
     readOnly?: boolean;
 }
 
@@ -44,6 +45,7 @@ const EditStatusModalContent = ({
     clientName,
     endDate,
     prepareMailDraft,
+    suraFolder,
     documentReadOnly = false,
     readOnly = false
 }: EditStatusModalProps) => {
@@ -87,9 +89,11 @@ const EditStatusModalContent = ({
     const handleSendAgentEmail = () => prepareMail('agent');
 
     const isSending = sendingTarget !== null;
-    const canSendToAgent = insurer.toLowerCase() === 'metlife' && type.toUpperCase() === 'GMM';
+    const canSendToAgent = (insurer.toLowerCase() === 'metlife' && ['GMM', 'VIDA'].includes(type.toUpperCase()))
+        || ['AARCO_AXA', 'AARCO', 'AXA'].includes(insurer.toUpperCase())
+        || (insurer === 'SURA' && !!prepareMailDraft);
 
-    if (folderOpen) return <RenewalFolderModal target={{ insurer, type, policy_number: String(policyNumber), end_date: endDate }} onClose={() => setFolderOpen(false)} onLinked={url => { setExpediente(url); onFolderLinked(url); }} />;
+    if (folderOpen) return <RenewalFolderModal target={{ ...suraFolder, insurer, type, policy_number: String(policyNumber), end_date: endDate }} onClose={() => setFolderOpen(false)} onLinked={url => { setExpediente(url); onFolderLinked(url); }} />;
 
     if (draft) return <RenewalMailComposer draft={draft} onBack={() => setDraft(null)} onSent={async () => { await onEmailSent(draft.target === 'agent' ? 'Enviado al agente' : draft.target === 'prospector' ? 'Enviado al prospectador' : 'Enviada Manual'); onClose(); }} />;
 
@@ -149,7 +153,7 @@ const EditStatusModalContent = ({
                             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 text-gray-900"
                             placeholder="Link o ruta a la carpeta"
                         />
-                        {!documentReadOnly && !readOnly && <button type="button" disabled={isSending || isSaving} onClick={() => setFolderOpen(true)} className="mt-2 text-sm font-semibold text-blue-700 underline">Crear expediente de renovación / agregar archivos</button>}
+                        {!readOnly && (!documentReadOnly || (suraFolder && !expediente.trim())) && <button type="button" disabled={isSending || isSaving} onClick={() => setFolderOpen(true)} className="mt-2 text-sm font-semibold text-blue-700 underline">Crear expediente de renovación / agregar archivos</button>}
                     </div>
 
                     <div>
@@ -188,7 +192,7 @@ const EditStatusModalContent = ({
                             <button
                                 onClick={handleSendAgentEmail}
                                 disabled={isSending || isSaving}
-                                className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50"
+                                className="inline-flex flex-auto items-center justify-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50"
                             >
                                 <Mail className="h-4 w-4 mr-2" />
                                 {sendingTarget === 'agent' ? 'Preparando…' : 'Enviar al agente'}

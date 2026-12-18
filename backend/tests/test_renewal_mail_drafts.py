@@ -43,8 +43,15 @@ def setup(monkeypatch, tmp_path):
     monkeypatch.setattr(service.renewal, 'manual_renewal_smtp_settings', lambda username: {'sender':'sender@example.com'})
     monkeypatch.setattr(service.renewal, 'renewal_email_cc_recipients', lambda to: ['copy@example.com'])
     monkeypatch.setattr(service.renewal, 'renewal_agent_email_cc_recipients', lambda to: ['agentcopy@example.com'])
-    monkeypatch.setattr(service.renewal, 'metlife_gmm_agents', lambda: {('000123.45','2027-01-01'):{'AGENTE':'123'}})
-    monkeypatch.setattr(service.renewal, 'resolve_agent_contact', lambda key: {'name':'Agente Ejemplo','email':'agent@example.com'})
+    monkeypatch.setattr(service.renewal, 'metlife_gmm_agents', lambda: {('000123.45','2027-01-01'):{'AGENTE':'321'}})
+    from test_agentes import workbook_bytes
+    from services import agentes
+    raw = agentes.mutate_agent_workbook(workbook_bytes(), agentes.AgentFields(
+        nombres='Agente Ejemplo', promotoria='TAIICO', clave_definitiva='321', correo_personal='agent@example.com'))
+    monkeypatch.setattr(agentes, '_download_workbook', lambda _: raw)
+    monkeypatch.setattr(agentes, 'apply_preferences', lambda d: {
+        'agents': [{**a, 'recibir_comunicaciones': True} for a in d['agents']]})
+    monkeypatch.setattr(agentes, '_replace_unchanged_directory', Mock(side_effect=AssertionError('Unexpected write')))
     monkeypatch.setattr('services.agent_communications.filter_recipients', lambda values: values)
     smtp = Mock();monkeypatch.setattr(service.renewal, 'send_email_smtp', smtp)
     app = FastAPI();app.include_router(service.router)
@@ -212,7 +219,7 @@ def test_selected_renewal_period_is_updated_only(setup):
 
 def test_agent_contact_error_does_not_change_renewal(setup,monkeypatch):
     factory,smtp,_,_=setup
-    monkeypatch.setattr(service.renewal,'resolve_agent_contact',Mock(side_effect=service.renewal.AgentContactResolutionError('Falta contacto')))
+    monkeypatch.setattr('services.agentes.load_agents_directory', lambda: {'agents': []})
     with pytest.raises(HTTPException) as error:service.prepare(request(target='agent'),PROFILE)
     assert error.value.status_code==422;smtp.assert_not_called()
     with factory() as db:assert db.query(Renewal).count()==0
@@ -314,3 +321,67 @@ def test_unconfigured_user_prepares_and_sends_with_default_account(setup, monkey
     assert smtp.call_args.kwargs['settings'] == {**default, 'sender_source': 'default_configuration'}
     assert lookup.call_count == 2
     assert all(call.args == ('clientes@taiico.com',) for call in lookup.call_args_list)
+
+
+@pytest.mark.parametrize('branch,insurer', [('VIDA','metlife'),('GMM','metlife'),('ALL','aarco'),('ALL','axa')])
+def test_manual_agent_email_saved_and_reused_for_each_carrier(setup, monkeypatch, branch, insurer):
+    from services import agentes, aarco_base_loads
+    from test_agentes import workbook_bytes
+    factory, smtp, _, _ = setup
+    profile = replace(PROFILE, module_permissions={'renovaciones':'operacion', 'agentes':'operacion'})
+    with factory() as db:
+        if insurer != 'metlife':
+            db.add(Insurer(id=insurer, name=insurer))
+            db.flush()
+        db.add(Product(id='new', branch=branch, name='P', insurer_id=insurer))
+        db.flush()
+        p = db.get(Policy,'p')
+        p.product_id = 'new'
+        p.insurer_id = insurer
+        db.commit()
+    store = [agentes.mutate_agent_workbook(workbook_bytes(), agentes.AgentFields(
+        nombres='Prueba', promotoria='TAIICO', clave_arranque='302', clave_definitiva='321'))]
+    monkeypatch.setattr(agentes, '_download_workbook', lambda _: store[-1])
+    def upload(_, original, updated):
+        assert original == store[-1]
+        store.append(updated)
+    monkeypatch.setattr(agentes, '_replace_unchanged_directory', upload)
+    monkeypatch.setattr(agentes, 'sync_identity', Mock())
+    monkeypatch.setattr(agentes, 'clear_agent_directory_cache', Mock())
+    monkeypatch.setattr(agentes.data_cache, 'invalidate', Mock())
+    monkeypatch.setattr(service.renewal,'metlife_vida_agents',lambda: {('000123.45','2027-01-01'):{'AGENTE':'00302'}})
+    monkeypatch.setattr(aarco_base_loads,'read_rows',lambda _: ([],{1:{
+        'POLIZA':'000123.45','FIN VIGENCIA':'2027-01-01','AGENTE':'Prueba'}}))
+    req = request(insurer='Metlife' if insurer=='metlife' else 'AARCO_AXA',type=branch,target='agent')
+    draft = service.prepare(req,profile)
+    assert draft['save_agent_email'] and not draft['to']
+    assert draft['create_agent_on_send'] == (insurer != 'metlife')
+    smtp.assert_not_called()
+    assert len(store)==1
+    payload = edited(draft,to=['first@example.com'],cc=['copy@example.com'])
+    assert service.send(draft['id'],payload,profile)['agent_email_saved']
+    service.send(draft['id'],payload,profile)
+    smtp.assert_called_once()
+    assert len(store)==2
+    contacts=agentes.build_agent_directory(store[-1])['agents']
+    saved=[r for r in contacts if r['correo_personal']=='first@example.com']
+    assert len(saved)==1 and saved[0]['promotoria']==('TAIICO' if insurer=='metlife' else 'AARCO & AXA')
+    assert contacts[0]['correo_personal']=='ana.lopez@example.com'
+    second=service.prepare(req,profile)
+    assert second['to']==['first@example.com'] and not second.get('save_agent_email')
+    service.send(second['id'],edited(second),profile)
+    assert len(store)==2
+    with factory() as db:
+        assert db.query(Renewal).one().insurer_response=='Enviado al agente'
+
+
+def test_agent_changed_or_missing_never_sends(setup, monkeypatch):
+    _,smtp,_,_=setup
+    draft=service.prepare(request(target='agent'),PROFILE)
+    monkeypatch.setattr(service.renewal,'metlife_gmm_agents',lambda: {('000123.45','2027-01-01'):{'AGENTE':'456'}})
+    with pytest.raises(HTTPException,match='cambió'):
+        service.send(draft['id'],edited(draft),PROFILE)
+    monkeypatch.setattr(service.renewal,'metlife_gmm_agents',lambda: {('000123.45',''):{'AGENTE':'321'}})
+    with pytest.raises(HTTPException,match='identificado'):
+        service.prepare(request(target='agent'),PROFILE)
+    smtp.assert_not_called()

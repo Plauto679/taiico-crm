@@ -66,7 +66,7 @@ class MetLifeGmmCollectionAdapter(MetLifeGmmPortalAdapter):
                 page = portal_page(context, METLIFE_PORTAL_URL)
 
                 step = self.record_step("collection_open_new_portal", url=METLIFE_PORTAL_URL)
-                reused_session = self.prepare_clientes_beta(page)
+                page, reused_session, _ = self.prepare_clientes_beta_with_recovery(context, page)
                 self.complete_step(step, current_url=page.url, reused_session=reused_session)
 
                 step = self.record_step("collection_authenticate")

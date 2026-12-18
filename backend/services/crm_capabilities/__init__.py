@@ -7,9 +7,10 @@ from pydantic import ValidationError
 from services import plauto_drive
 from . import operations
 from .contracts import (
-    CONTRACT_VERSION, CapabilityContext, Input, NoInput, SearchInput, ClientInput,
+    CONTRACT_VERSION, CapabilityContext, Input, NoInput, SearchInput, ClientInput, BirthdayListInput,
     FinancePeriodInput, FinanceMovementsInput, FinanceFlowInput,
     DocumentSearchInput, DocumentInput, FolderInput, LegacyDocumentInput, ContactInput,
+    PendingOptionsInput, CreatePendingInput,
     PolicyListInput, RenewalListInput, ReceivableListInput, PendingListInput,
     ReceivableFollowUpsInput, AddReceivableFollowUpInput,
 )
@@ -37,9 +38,12 @@ CATALOG = (
     Capability('list_policies', 'Lista pólizas del registro autorizado. Filtros opcionales null. insurer usa el ID del registro (metlife, sura, aarco, axa). Sigue next_cursor para más resultados.', PolicyListInput, 'policies:read', module='polizas'),
     Capability('list_renewals', 'Lista renovaciones por vencimiento inclusivo YYYY-MM-DD. insurer: METLIFE, SURA, AARCO_AXA. Ramo VIDA/GMM solo MetLife; ALL para otras fuentes. status compara el texto de la fuente.', RenewalListInput, 'renewals:read', module='renovaciones'),
     Capability('list_receivables', 'Consulta la base canónica MetLife VIDA/GMM por Pagado Hasta inclusivo YYYY-MM-DD. Primas NO equivalen a deuda. status es Estado de póliza en la base, no estado de recibo. No incluye otras aseguradoras.', ReceivableListInput, 'receivables:read', module='cobranza'),
+    Capability('get_pending_options', 'Busca responsables administrativos por nombre o correo y tipos de solicitud de servicios para una póliza MetLife. Requiere permiso de creación.', PendingOptionsInput, 'pending:write', module='pendientes', operation=True),
+    Capability('create_pending_item', 'Crea y asigna un pendiente de Servicios MetLife solicitado expresamente. Consulta get_pending_options y verifica duplicados antes del alta. Usa el correo exacto y un UUID request_id por tarea. Reutiliza el mismo UUID y contenido al reintentar. No modifica la póliza ni envía correos.', CreatePendingInput, 'pending:write', module='pendientes', operation=True),
     Capability('list_pending_items', 'Consulta pendientes autorizados: emision-servicios por Fecha Inicio, siniestros por fecha de registro, commercial por vencimiento. Periodo inclusivo YYYY-MM-DD. status compara texto de la fuente. No incluye adjuntos ni historial.', PendingListInput, 'pending:read', module='pendientes'),
     Capability('get_my_access', 'Describe tu alcance y las herramientas disponibles.', NoInput, 'profile:read', module=None),
     Capability('search_clients', 'Busca clientes autorizados por nombre, RFC o póliza y consulta su teléfono y correo registrados en Clientes del CRM. Devuelve hasta 12 coincidencias; si partial=true, pide una búsqueda más precisa. Ante homónimos pide identificar al cliente. Un teléfono o correo vacío significa que no está registrado; no lo sustituyas por contactos de TAIICO, firmas de correo ni datos inferidos. Solo lectura.', SearchInput, 'clients:read'),
+    Capability('list_client_birthdays', 'Lista cumpleaños de clientes autorizados según RFC. period: today (hoy), week (semana actual de lunes a domingo) o month (mes actual completo), hora de Ciudad de México. Incluye días pasados del periodo. Sigue meta.next_cursor con el mismo periodo y límite hasta obtener null.', BirthdayListInput, 'clients:read', module='cumpleanos'),
     Capability('get_client_overview', 'Consulta el cliente y las secciones permitidas; revisa section_access antes de interpretar listas vacías.', ClientInput, 'clients:read'),
     Capability('propose_contact_update', 'Prepara un cambio solicitado; no lo ejecuta. null conserva el campo y vacío lo borra. Requiere confirmación humana en el CRM.', ContactInput, 'clients:propose', operation=True),
     Capability('search_documents', 'Busca documentos del expediente autorizado. query vacío lista documentos.', DocumentSearchInput, 'documents:read', internal_only=True, documents=True),
@@ -56,6 +60,10 @@ def authorize(capability, context):
     from services import mcp_demo
     if mcp_demo.is_reviewer(profile.username):
         mcp_demo.authorize(capability.name, context)
+    if capability.name == 'list_client_birthdays' and (context.channel != 'mcp' or not profile.can_read('clientes')):
+        raise HTTPException(403, 'Se requiere lectura de Clientes en el MCP.')
+    if capability.scope == 'pending:write' and (context.channel != 'mcp' or not profile.can_read('polizas') or not context.allows_scope('policies:read')):
+        raise HTTPException(403, 'Se requiere lectura de pólizas y autorización MCP.')
     if capability.internal_only and context.channel != 'plauto':
         raise HTTPException(403, 'Esta herramienta no está habilitada para conexiones externas.')
     if not context.allows_scope(capability.scope):
@@ -90,7 +98,7 @@ def tool_schemas(context=None):
          'description': c.description, 'strict': True,
          'parameters': {**c.input_model.model_json_schema(),
                         'required': list(c.input_model.model_fields)}}
-        for c in (available(context) if context is not None else CATALOG)
+        for c in (available(context) if context is not None else CATALOG) if c.scope != "pending:write" and c.name != "list_client_birthdays"
     ]
 
 
@@ -106,6 +114,9 @@ def execute(name, arguments, context):
         # Do not echo passwords, injected context or sensitive input in errors.
         raise HTTPException(422, 'Argumentos inválidos para esta herramienta.') from None
     profile = context.profile
+    if capability.scope == 'pending:write':
+        from .pending import execute_pending
+        return execute_pending(name, args, context)
     if name in {'get_finance_overview', 'list_finance_movements', 'get_finance_cash_flow'}:
         from .finance import execute_finance
         return execute_finance(name, args, context)

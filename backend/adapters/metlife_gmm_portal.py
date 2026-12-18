@@ -10,14 +10,16 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from services.metlife_session_events import record as session_event
 from services.portal_urls import DEFAULT_URLS
+from services.metlife_renewal_outcomes import EMPTY_MESSAGE, PENDING
 from services.portal_store import PortalError, credentials
 from services.renewal_documents import extract_customer_documents
 from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urlparse
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from services.drive_folder_naming import is_process_folder_for, process_folder_descriptor, process_folder_name
 from services.client_folders import normalize_rfc, valid_client_rfc
@@ -87,6 +89,10 @@ class MetLifePortalAdapterError(RuntimeError):
     pass
 
 
+class DocumentsPending(MetLifePortalAdapterError):
+    pass
+
+
 class MetLifePortalMfaRequired(MetLifePortalAdapterError):
     pass
 
@@ -135,15 +141,23 @@ def wait_for_chrome_server(timeout_seconds: float) -> bool:
 def portal_page(context, target_url: str):
     """Reuse one persistent tab per portal host, creating it when absent."""
     target_host = urlparse(target_url).netloc.casefold()
-    for page in context.pages:
-        if urlparse(page.url or "").netloc.casefold() == target_host:
-            return page
+    matches = [p for p in context.pages if urlparse(p.url or "").netloc.casefold() == target_host]
+    if target_host == "agentes.metlife.mx":
+        # A login tab can outlive a previous operator challenge. Prefer the live SPA.
+        for candidate in matches:
+            if candidate.locator("#searchName").is_visible():
+                return candidate
+        for candidate in matches:
+            if MetLifeGmmPortalAdapter.authenticated_app_session(candidate):
+                return candidate
+    if matches:
+        return matches[0]
     page = context.new_page()
     page.goto(target_url, wait_until="domcontentloaded", timeout=90_000)
     return page
 
 
-def ensure_persistent_chrome(profile_dir: Path) -> None:
+def ensure_persistent_chrome(profile_dir: Path, *, idle_start: bool = False) -> None:
     if chrome_server_ready():
         return
     if not DEFAULT_CHROME_PATH.exists():
@@ -183,7 +197,7 @@ def ensure_persistent_chrome(profile_dir: Path) -> None:
                 "--disable-extensions",
                 "--no-first-run",
                 "--no-default-browser-check",
-                METLIFE_PORTAL_URL,
+                "about:blank" if idle_start else METLIFE_PORTAL_URL,
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -191,6 +205,7 @@ def ensure_persistent_chrome(profile_dir: Path) -> None:
             start_new_session=True,
         )
         if wait_for_chrome_server(CHROME_START_WAIT_SECONDS):
+            session_event("chrome_launched")
             return
         raise MetLifePortalAdapterError(
             "Persistent Chrome did not expose its local debugging endpoint"
@@ -340,7 +355,11 @@ class MetLifeGmmPortalAdapter:
         username: str | None = None,
         password: str | None = None,
         session_profile_dir: str | Path | None = None,
+        operator_wait_seconds: int = 0,
+        on_verification: Callable[[], None] | None = None,
     ):
+        self.on_verification = on_verification
+        self.operator_wait_seconds = operator_wait_seconds
         self.headless = headless
         self.download_root = Path(download_root or tempfile.mkdtemp(prefix="taiico-metlife-downloads-"))
         self.username = username
@@ -381,13 +400,7 @@ class MetLifeGmmPortalAdapter:
 
     @staticmethod
     def expired_session_page(page) -> bool:
-        current_url = page.url if isinstance(page.url, str) else ""
-        parsed = urlparse(current_url)
-        if (
-            parsed.netloc.casefold().endswith(".sso.metlife.com")
-            and "/resume/" in parsed.path.casefold()
-        ):
-            return True
+        # SSO also uses /resume/ for valid verification challenges.
         try:
             body_text = page.locator("body").inner_text(timeout=2_000).casefold()
         except Exception:
@@ -399,11 +412,14 @@ class MetLifeGmmPortalAdapter:
             or "la pagina a la que intenta acceder ya no esta disponible" in body_text
         )
 
-    def context_has_expired_session(self, context) -> bool:
-        return any(
-            self.new_portal_tab(candidate) and self.expired_session_page(candidate)
-            for candidate in context.pages
-        )
+    def verification_page(self, context):
+        # Opening the portal root again can invalidate an outstanding code.
+        for page in reversed(context.pages):
+            if urlparse(page.url).hostname == "federate.sso.metlife.com":
+                if page.locator("input:visible:not([type=password])").count() and not page.locator("#username").is_visible():
+                    if "código" in page.locator("body").inner_text(timeout=2_000).casefold():
+                        return page
+        return None
 
     def restart_new_portal(self, context):
         """Close every new-portal/SSO tab and restart from the portal root."""
@@ -417,11 +433,15 @@ class MetLifeGmmPortalAdapter:
     def prepare_clientes_beta_with_recovery(self, context, page):
         """Restart the new portal once when its initial session cannot be prepared."""
         recovered_expired_session = False
-        if self.context_has_expired_session(context):
+        if not self.authenticated_app_session(page) and self.expired_session_page(page):
+            session_event("expired_page")
             page = self.restart_new_portal(context)
             recovered_expired_session = True
         try:
             reused_session = self.prepare_clientes_beta(page)
+        except MetLifePortalMfaRequired:
+            # Retrying sign-in invalidates the challenge awaiting the operator.
+            raise
         except Exception:
             # An expired MetLife session does not consistently render the
             # explicit "Página caducada" page. It can also leave the SPA on a
@@ -429,9 +449,11 @@ class MetLifeGmmPortalAdapter:
             # for either presentation, but never enter an unbounded retry loop.
             if recovered_expired_session:
                 raise
+            session_event("portal_not_ready")
             page = self.restart_new_portal(context)
             recovered_expired_session = True
             reused_session = self.prepare_clientes_beta(page)
+        session_event("session_reused" if reused_session else "portal_access_confirmed")
         return page, reused_session, recovered_expired_session
 
     def prepare_clientes_beta(self, page) -> bool:
@@ -447,8 +469,22 @@ class MetLifeGmmPortalAdapter:
             page.locator("#searchName").wait_for(state="visible", timeout=60_000)
             return True
 
-        page.goto(METLIFE_PORTAL_URL, wait_until="domcontentloaded", timeout=60_000)
-        self.login(page)
+        # portal_page already navigated new tabs through the SSO redirect.
+        if not urlparse(page.url).netloc.casefold().endswith(".sso.metlife.com"):
+            page.goto(METLIFE_PORTAL_URL, wait_until="domcontentloaded", timeout=60_000)
+        try:
+            self.login(page)
+        except MetLifePortalMfaRequired as challenge:
+            if self.headless or not str(challenge).startswith("MFA_REQUIRED:"):
+                raise
+            session_event("mfa_requested")
+            page.bring_to_front()
+            if self.on_verification:
+                self.on_verification()
+            if not self.operator_wait_seconds:
+                raise
+            self.wait_for_operator_login(page)
+            return False
         self.open_clientes_beta(page)
         return False
 
@@ -479,7 +515,11 @@ class MetLifeGmmPortalAdapter:
                 ensure_persistent_chrome(self.session_profile_dir)
                 browser = p.chromium.connect_over_cdp(chrome_cdp_url(), timeout=30_000)
                 context = browser.contexts[0]
-                page = portal_page(context, METLIFE_PORTAL_URL)
+                page = self.verification_page(context) if resume_mfa else None
+                if page is None:
+                    if resume_mfa and mfa_code:
+                        raise MetLifePortalMfaRequired("MFA_REQUIRED: No active MetLife verification form.")
+                    page = portal_page(context, METLIFE_PORTAL_URL)
 
                 if resume_mfa:
                     step = self.record_step("continue_mfa", code_supplied=bool(mfa_code))
@@ -556,6 +596,12 @@ class MetLifeGmmPortalAdapter:
                 downloaded_zip_path=str(downloaded_zip_path) if downloaded_zip_path else None,
                 extracted_folder_path=str(extracted_folder_path) if extracted_folder_path else None,
             )
+        except DocumentsPending:
+            self.complete_step(self.steps[-1], status=PENDING, portal_message=EMPTY_MESSAGE)
+            return MetLifeGmmPortalResult(
+                status=PENDING, task_id=task.id, policy_number=task.policy_number,
+                rfc=task.rfc, steps=self.steps,
+            )
         except MetLifePortalMfaRequired as exc:
             if self.steps and self.steps[-1].status == "started":
                 self.complete_step(
@@ -587,12 +633,21 @@ class MetLifeGmmPortalAdapter:
                 error_message=str(exc),
             )
 
+    @staticmethod
+    def dashboard_ready(page, text):
+        if not isinstance(page.url, str) or not page.url.startswith("https://agentes.metlife.mx/"):
+            return False
+        menu = {item.strip().casefold() for item in text.splitlines()}
+        return "Clientes Beta" in text or {"mi perfil", "tablero", "clientes"} <= menu
+
     def login(self, page):
         username, secret = self.portal_credentials()
         for _ in range(60):
             body_text = page.locator("body").inner_text(timeout=10_000)
-            if "Clientes Beta" in body_text:
+            if self.dashboard_ready(page, body_text):
                 return
+            if "código" in body_text.lower() and "correo electrónico" in body_text.lower():
+                raise MetLifePortalMfaRequired("MFA_REQUIRED: Complete verification in the MetLife window.")
             if page.locator("#username").is_visible():
                 break
             if "términos" in body_text.lower() or "terms and conditions" in body_text.lower():
@@ -603,13 +658,14 @@ class MetLifeGmmPortalAdapter:
         else:
             raise MetLifePortalAdapterError(f"Unknown MetLife login state at {page.url}")
 
+        session_event("login_form")
         page.locator("#username").fill(username)
         page.locator("#password").fill(secret)
         page.locator("#signOnButtonSpan").click()
         page.wait_for_load_state("networkidle", timeout=60_000)
         for _ in range(18):
             body_text = page.locator("body").inner_text(timeout=10_000)
-            if "Clientes Beta" in body_text:
+            if self.dashboard_ready(page, body_text):
                 return
             if "código" in body_text.lower() and "correo electrónico" in body_text.lower():
                 raise MetLifePortalMfaRequired(
@@ -617,6 +673,25 @@ class MetLifeGmmPortalAdapter:
                 )
             time.sleep(5)
         page.wait_for_selector("text=Clientes Beta", timeout=5_000)
+
+    def wait_for_operator_login(self, page):
+        """Keep the current task alive while the operator verifies directly in Chrome."""
+        try:
+            page.wait_for_function(
+                """() => location.origin === 'https://agentes.metlife.mx' &&
+                    (document.querySelector('#searchName') ||
+                     /Mi perfil|Clientes Beta/i.test(document.body?.innerText || ''))""",
+                timeout=self.operator_wait_seconds * 1000,
+                polling=1000,
+            )
+            if not page.locator("#searchName").is_visible():
+                page.goto(METLIFE_CLIENTES_BETA_URL, wait_until="domcontentloaded", timeout=30_000)
+            page.locator("#searchName").wait_for(state="visible", timeout=30_000)
+        except Exception as exc:
+            # Do not let generic SPA recovery restart sign-in after a pending challenge.
+            raise MetLifePortalMfaRequired(
+                "MFA_REQUIRED: No se confirmó el acceso a Clientes. Revisa la ventana de MetLife."
+            ) from exc
 
     def continue_mfa(self, page, mfa_code: str | None = None):
         """Continue the persisted portal session after the operator receives MFA."""
@@ -628,14 +703,25 @@ class MetLifeGmmPortalAdapter:
             code_input.wait_for(state="visible", timeout=15_000)
             code_input.fill(mfa_code.strip())
             submit = page.get_by_role(
-                "button", name=re.compile("verificar|validar|continuar|confirmar|enviar", re.I)
+                "button", name=re.compile(r"^(?:verificar|validar|continuar|confirmar|enviar)\b", re.I)
             ).first
             submit.click()
 
         # With no code, the operator may have completed MFA in the headed browser.
-        page.wait_for_selector("text=Clientes Beta", timeout=120_000)
+        page.wait_for_function(
+            """() => location.origin === 'https://agentes.metlife.mx' &&
+                (/Clientes Beta/i.test(document.body.innerText) ||
+                 ['Mi perfil', 'Tablero', 'Clientes'].every(x => document.body.innerText.split('\\n').map(t => t.trim()).includes(x)))""",
+            timeout=120_000,
+        )
 
     def open_clientes_beta(self, page):
+        if isinstance(page.url, str) and page.url.startswith("https://agentes.metlife.mx/"):
+            text = page.locator("body").inner_text(timeout=5000)
+            if "Clientes Beta" not in text and self.dashboard_ready(page, text):
+                page.goto(METLIFE_CLIENTES_BETA_URL, wait_until="domcontentloaded", timeout=60_000)
+                page.locator("#searchName").wait_for(state="visible", timeout=60_000)
+                return
         buttons = page.get_by_role("button", name="Clientes Beta", exact=True)
         if buttons.count() and buttons.first.is_visible():
             buttons.first.click()
@@ -851,9 +937,17 @@ class MetLifeGmmPortalAdapter:
         # Angular Material intentionally hides its native <input>. Waiting for
         # that input to be *visible* can therefore time out even though the
         # actionable checkbox is already rendered.
-        page.locator(
-            "input[type='checkbox'], .mat-checkbox, mat-checkbox, [role='checkbox']"
-        ).first.wait_for(state="attached", timeout=60_000)
+        controls = "input[type='checkbox'], .mat-checkbox, mat-checkbox, [role='checkbox']"
+        loading = '[aria-busy=true]:visible, [role=progressbar]:visible, mat-spinner:visible'
+        empty = f'body:not(:has({loading})) :visible:text-is("{EMPTY_MESSAGE}")'
+        # The document header has already loaded. Wait for either a control or the
+        # exact visible empty state. Ignore placeholders while the table renders.
+        page.locator(f"{controls}, {empty}").first.wait_for(state="attached", timeout=60_000)
+        if page.get_by_text(EMPTY_MESSAGE, exact=True).first.is_visible() is True:
+            page.wait_for_timeout(400)
+            if page.locator(controls).count() == 0 and page.locator(empty).count():
+                raise DocumentsPending(EMPTY_MESSAGE)
+            page.locator(controls).first.wait_for(state="attached", timeout=60_000)
 
         boxes = page.locator(".mat-checkbox, mat-checkbox, [role='checkbox']")
         visible_boxes = [

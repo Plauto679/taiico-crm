@@ -33,10 +33,12 @@ async def lifespan(app):
     stop_mesa = mesa_dispatch.start_worker()
     stop = ai_observation.start_worker()
     stop_gmail = contact_gmail.start_worker()
+    stop_policy = policy_self_service.start_worker()
     try:
         yield
     finally:
         stop.set()
+        stop_policy.set()
         stop_gmail.set()
         stop_mesa.set()
 
@@ -278,6 +280,8 @@ app.include_router(contact_history.router)
 app.include_router(contact_gmail.router)
 from services import contact_whatsapp
 app.include_router(contact_whatsapp.router)
+from services import policy_self_service
+app.include_router(policy_self_service.router)
 app.include_router(ai_observation.router)
 app.include_router(renovaciones.router, dependencies=[Depends(require_module_access("renovaciones"))])
 app.include_router(cumpleanos.router, dependencies=[Depends(require_module_access("cumpleanos"))])

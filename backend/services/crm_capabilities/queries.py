@@ -5,7 +5,9 @@ import hmac
 import json
 import secrets
 import time
-from datetime import date
+from calendar import monthrange
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 
 from fastapi import HTTPException
@@ -66,7 +68,7 @@ def page(rows, name, args, context, *, source, date_field=None, warnings=()):
         encoded = _encode(_json({'binding': binding, 'offset': end, 'expires': expires}).encode())
         next_cursor = encoded + '.' + _encode(hmac.new(cursor_key, encoded.encode(), hashlib.sha256).digest())
     return {'data': rows[offset:end], 'meta': {
-        'url': {'list_policies': '/polizas', 'list_renewals': '/renovaciones', 'list_receivables': '/cobranza', 'list_pending_items': '/pendientes'}[name],
+        'url': {'list_client_birthdays': '/cumpleanos', 'list_policies': '/polizas', 'list_renewals': '/renovaciones', 'list_receivables': '/cobranza', 'list_pending_items': '/pendientes'}[name],
         'contract_version': '1.1', 'source': source, 'source_updated_at': None,
         'filters': filters, 'date_field': date_field, 'timezone': 'America/Mexico_City',
         'partial': next_cursor is not None, 'next_cursor': next_cursor,
@@ -178,11 +180,59 @@ def list_pending_items(args, context):
                          'client_name': get('Contratante') or get('Asegurado'),
                          'status': get('Estatus actual') or get('Estatus'),
                          'date': value.isoformat() if value else None,
-                         'promotoria': get('Promotoria')})
+                         'promotoria': get('Promotoria'), 'responsible': get('Responsable'),
+                         'request_type': get('Solicitud de') or get('Trámite')})
         date_field = pendientes.AUTOMATIC_START_DATE_HEADERS[args['source']]
     rows = [r for r in rows if _date_in_period(r['date'], args) and _match(r, args)]
     return page(rows, 'list_pending_items', args, context, source='CRM · Pendientes · ' + args['source'],
                 date_field=date_field, warnings=['El periodo excluye registros sin fecha interpretable. No incluye documentos ni historial libre.'])
 
 
-HANDLERS = {f.__name__: f for f in (list_policies, list_renewals, list_receivables, list_pending_items)}
+def _birthday_period(period, today):
+    if period == 'week':
+        monday = today - timedelta(days=today.weekday())
+        return monday, monday + timedelta(days=6)
+    if period == 'month':
+        return today.replace(day=1), today.replace(day=monthrange(today.year, today.month)[1])
+    return today, today
+
+
+def list_client_birthdays(args, context):
+    from services import cumpleanos
+    from database import Client
+    from services.client_promotorias import scope_client_query
+
+    today = datetime.now(ZoneInfo('America/Mexico_City')).date()
+    start, end = _birthday_period(args['period'], today)
+    directory = cumpleanos.birthday_clients(profile=context.profile)
+    matches = []
+    for person in directory['clients']:
+        birthday = cumpleanos.next_birthday_for(date.fromisoformat(person['birth_date']), today=start)
+        if birthday <= end:
+            matches.append((birthday.isoformat(), person))
+
+    # A merged birthday can span several client records. Only disclose a name
+    # from an active record visible to this connection with the same birth date.
+    ids = {key for _, person in matches for key in person['client_ids']}
+    visible = {}
+    if ids:
+        with operations.SessionLocal() as db:
+            clients = scope_client_query(db.query(Client), context.profile).filter(
+                Client.status != 'inactive', Client.id.in_(ids))
+            for client in clients:
+                born = cumpleanos.parse_birth_date_from_rfc(client.rfc, today=today)
+                if born:
+                    visible[client.id] = (born.isoformat(), client.full_name)
+    rows = []
+    for birthday, person in matches:
+        for key in person['client_ids']:
+            if key in visible and visible[key][0] == person['birth_date']:
+                rows.append({'birthday': birthday, 'client_name': visible[key][1]})
+                break
+    filters = {**args, 'date_from': start.isoformat(), 'date_to': end.isoformat()}
+    return page(rows, 'list_client_birthdays', filters, context,
+                source='CRM · Cumpleaños de clientes (RFC)', date_field='birthday',
+                warnings=['Solo personas con fecha válida en el RFC. El 29 de febrero se celebra el 28 en años no bisiestos.'])
+
+
+HANDLERS = {f.__name__: f for f in (list_client_birthdays, list_policies, list_renewals, list_receivables, list_pending_items)}

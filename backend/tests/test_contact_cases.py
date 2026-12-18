@@ -180,3 +180,92 @@ def test_multiple_requests_and_manual_assignment_protected(flow):
     assert len(api.get('/contact-cases?module=cotizaciones').json()['items'])==2
     assert api.get('/contact-cases?module=cobranza').json()['items']==[]
     assert api.get('/communications',params={'event_id':payload['event_id']}).json()['total']==1
+
+
+@pytest.mark.parametrize('variant',['ok','waiting','missing','promise','review','race','wrong_owner','off','replay','unverified'])
+def test_close_verified_mail(flow,monkeypatch,tmp_path,variant):
+    from services import ai_analysis as ai, ai_observation as obs, contact_gmail as gmail
+    from test_contact_gmail import email,owner
+    from collections import Counter
+    from cryptography.fernet import Fernet
+    import json
+    api,factory,app=flow
+    profile=replace(owner,module_permissions={**P.module_permissions,'configuracion_mail':'operacion'})
+    monkeypatch.setattr(obs,'SessionLocal',factory)
+    monkeypatch.setattr(obs,'get_access_profile',lambda _:profile)
+    monkeypatch.setenv('OPENAI_API_KEY','test-only')
+    monkeypatch.setattr(gmail,'ROOT',tmp_path/'mail')
+    monkeypatch.setenv('MAIL_CREDENTIALS_ENCRYPTION_KEY',Fernet.generate_key().decode())
+    gmail.save(enabled=True)
+    app.dependency_overrides[current_access_profile]=lambda:profile
+    app.include_router(obs.router)
+    clock=[datetime.utcnow()-timedelta(hours=1)]
+    monkeypatch.setattr(obs,'now',lambda:clock[0])
+    policy=dict(mode='acciones',automatic_intents=['enviar_factura'],own_gmail=True,closures=True,auto_close=variant!='off')
+    assert api.patch('/ai/settings',json=dict(revision=0,authorize_text=True,policy=policy)).is_success
+    with factory() as db:
+        allowed=cases.eligible(db,profile)
+        inbound=email(subject='Factura')
+        inbound.clear_content()
+        inbound.set_content('¿Me envía la factura de mi póliza?')
+        gmail.persist(db,inbound,inbound.as_bytes(),('c1','001','cliente@example.org','cliente@example.org'),
+                      allowed,'gmail:10','22',datetime.now(timezone.utc)-timedelta(minutes=5),Counter())
+    task_id=api.post('/contact-cases',json=dict(event_id='gmail:10',client_id='c1',policy='001',
+        intent='enviar_factura',waiting=variant=='waiting')).json()['id']
+    with factory() as db:
+        task=db.get(Task,task_id)
+        if variant=='wrong_owner':
+            task.metadata_json={**task.metadata_json,'owner':'otra'}
+        reply=email(gmail.OWNER,'cliente@example.org','Re: Factura')
+        reply.replace_header('Message-ID','<test2@example.org>')
+        reply.clear_content()
+        reply.set_content('Mañana te envío la factura.' if variant=='promise' else 'Adjunto la factura solicitada de tu póliza.')
+        if variant!='missing':
+            reply.add_attachment(b'%PDF-1.7 test',maintype='application',subtype='pdf',filename='factura.pdf')
+        gmail.persist(db,reply,reply.as_bytes(),('c1','001',gmail.OWNER,'cliente@example.org'),allowed,
+                      'gmail:11','22',datetime.now(timezone.utc)+timedelta(seconds=5),Counter(),sent=variant!='unverified')
+    clock[0]=datetime.utcnow()+timedelta(seconds=20)
+    def infer(client,model,text):
+        outbound=json.loads(text)['mensajes'][0]['sentido']=='Saliente'
+        if outbound:
+            assert 'enviar_factura' in text and 'cliente@example.org' not in text
+            if variant=='race':
+                assert api.patch('/contact-cases/'+task_id,json=dict(revision=1,status='in_progress',note='Revisión pendiente')).is_success
+        suggestion=dict(intent='enviar_factura',operation='posible_cierre',waiting_for='TAIICO',deadline_text=None,evidence=[1])
+        return json.dumps(dict(summary='Prueba',categories=['Facturación'],review=variant=='review',
+                 suggestions=[suggestion] if outbound and variant!='promise' else [])),dict(model=model,ms=1,usd=.001,input_tokens=10,output_tokens=5)
+    monkeypatch.setattr(ai,'infer',infer)
+    for _ in range(3):
+        obs.tick()
+    with factory() as db:
+        case=db.get(ContactCase,task_id)
+        if variant in ('ok','replay'):
+            assert case.task.status=='completed' and case.active_key is None
+            assert case.task.metadata_json['events']==['gmail:10','gmail:11']
+            assert case.task.metadata_json['history'][-1]['automatic']
+            assert case.task.completed_at and case.revision==2
+        else:
+            assert case.task.status!='completed' and case.active_key
+    if variant=='replay':
+        assert api.patch('/contact-cases/'+task_id,json=dict(revision=2,status='pending',note='Reabrir prueba')).is_success
+        obs.tick()
+        assert api.get('/contact-cases').json()['items'][0]['status']=='pending'
+    assert api.patch('/ai/settings',json=dict(revision=1,policy={**policy,'mode':'pausa'})).is_success
+
+
+def test_callback_evidence_requires_answered_call_and_matching_owner(flow):
+    api,factory,_=flow
+    from services import ai_observation as obs
+    payload=new(api,'devolver_llamada')
+    task_id=api.post('/contact-cases',json=payload).json()['id']
+    with factory() as db:
+        cfg=AIConfig(revision=1,username='ana',created_at=datetime.utcnow()-timedelta(days=1),
+                     settings=dict(mode='acciones',automatic_intents=['devolver_llamada'],closures=True,auto_close=True))
+        db.add(cfg)
+        db.commit()
+        row=obs.sources(db,P)[payload['event_id']]
+        call=dict(row,id='manual:out',direction='Saliente',outcome='Atendida',notes='Hablé con el cliente y resolví su consulta',
+                  occurred_at=(datetime.now(timezone.utc)+timedelta(seconds=2)).isoformat())
+        assert cases.closure_targets(db,P,cfg,call,{row['id']:row})['devolver_llamada'][0]==task_id
+        for change in [dict(outcome='Buzón'),dict(direction='Entrante'),dict(username='otro'),dict(policy='003')]:
+            assert not cases.closure_targets(db,P,cfg,{**call,**change},{row['id']:row})

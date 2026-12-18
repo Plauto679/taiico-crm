@@ -23,6 +23,7 @@ export function RenewalMailComposer({ draft, onBack, onSent }: Props) {
     const [sending, setSending] = useState(false);
     const [sent, setSent] = useState(false);
     const [error, setError] = useState('');
+    const [agentEmailSaved, setAgentEmailSaved] = useState<boolean>();
     const [receipt, setReceipt] = useState('');
     const submitting = useRef(false);
     const panel = useRef<HTMLDivElement>(null);
@@ -44,6 +45,7 @@ export function RenewalMailComposer({ draft, onBack, onSent }: Props) {
         setSending(true); setError('');
         try {
             const result = await sendRenewalMailDraft(draft.id, { to: splitEmails(to), cc: splitEmails(cc), subject, body, attachment_ids: selected, prospector_id: prospectorId || null });
+            setAgentEmailSaved(result.agent_email_saved);
             setSent(true);
             setReceipt(`Enviado a ${result.actual_recipients.join(', ')} con ${result.attachment_count} adjunto${result.attachment_count === 1 ? '' : 's'}.`);
         } catch (error) {
@@ -83,6 +85,8 @@ export function RenewalMailComposer({ draft, onBack, onSent }: Props) {
             {sent ? <div className="overflow-y-auto p-6">
                 <Check className="mb-3 text-green-600" size={32} />
                 <p role="status" className="text-slate-800">{receipt}</p>
+                {agentEmailSaved === true && <p className="mt-2 text-sm text-green-800">Dirección guardada en Agentes para futuros envíos.</p>}
+                {agentEmailSaved === false && <p role="alert" className="mt-2 text-sm text-amber-800">El envío se completó. No se pudo confirmar el guardado de la dirección. Revisa la ficha en Agentes antes del próximo envío.</p>}
                 {error && <p role="alert" className="mt-3 text-sm text-red-700">{error}</p>}
                 <button onClick={finish} className="mt-6 rounded-lg bg-blue-600 px-5 py-2.5 font-semibold text-white">Volver a renovaciones</button>
             </div> : <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
@@ -101,6 +105,9 @@ export function RenewalMailComposer({ draft, onBack, onSent }: Props) {
                         {prospectorId && !draft.prospector_options.find(person => person.id === prospectorId)?.email && <p className="text-xs text-amber-800">Completa el destinatario en Para para este envío.</p>}
                     </label>}
                     {draft.agent_name && <p className="text-sm text-slate-600">Agente: {draft.agent_name}</p>}
+                    {draft.target === 'agent' && !draft.internal_only && !draft.to.length && !to.trim() && (
+                        <p className="text-sm text-amber-800">El agente no tiene correo registrado. Escribe su dirección en «Para» para este envío.</p>
+                    )}
                     {draft.internal_only && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Está activo el envío interno. El correo se enviará únicamente a los destinatarios configurados que aparecen aquí.</p>}
                     <fieldset disabled={sending} className="grid gap-4 sm:grid-cols-2">
                         <label className="space-y-1 text-sm font-medium text-slate-700">Para
@@ -109,7 +116,13 @@ export function RenewalMailComposer({ draft, onBack, onSent }: Props) {
                         <label className="space-y-1 text-sm font-medium text-slate-700">CC
                             <input aria-label="CC" type="email" multiple value={cc} onChange={e => setCc(e.target.value)} disabled={draft.internal_only} className={inputClass} placeholder="Opcional" />
                         </label>
-                        <p className="-mt-2 text-xs text-slate-500 sm:col-span-2">Separa las direcciones con comas. Los cambios se aplican solo a este correo.</p>
+                        <p className="-mt-2 text-xs text-slate-500 sm:col-span-2">{draft.save_agent_email
+                            ? (splitEmails(to).length > 1
+                                ? 'Hay varios destinatarios en «Para». No se guardará ninguna dirección en Agentes.'
+                                : draft.create_agent_on_send
+                                    ? 'Al enviar, se creará la ficha de AARCO & AXA en Agentes con la dirección de «Para». Las copias no se guardan.'
+                                    : 'Al enviar, se guardará la dirección de «Para» en Agentes para futuros envíos. Las copias no se guardan.')
+                            : 'Separa las direcciones con comas. Los cambios se aplican solo a este correo.'}</p>
                         <label className="space-y-1 text-sm font-medium text-slate-700 sm:col-span-2">Asunto
                             <input aria-label="Asunto" required maxLength={250} value={subject} onChange={e => setSubject(e.target.value)} className={inputClass} />
                         </label>

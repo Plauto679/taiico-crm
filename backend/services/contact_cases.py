@@ -1,6 +1,7 @@
 """Contact-originated tasks. External transactions require an explicit operator action."""
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
+import re
 from threading import RLock
 from typing import Literal
 from uuid import uuid4
@@ -51,6 +52,11 @@ class Create(Input):
     due: date | None = None
     waiting: bool = False
     run_id: str | None = None
+
+
+class GeneralRecap(Create):
+    policy: Literal['']
+    intent: Literal['responder','devolver_llamada']
 
 
 class Change(Input):
@@ -133,8 +139,11 @@ def term(db, item):
 
 def find_event(db, profile, payload):
     allowed=eligible(db,profile,payload.client_id,payload.policy)
-    row=next((r for r in timeline(db,allowed,profile) if r['id']==payload.event_id),None)
-    if not row:
+    general=isinstance(payload,GeneralRecap)
+    row=next((r for r in timeline(db,allowed,profile,include_general=general) if r['id']==payload.event_id),None)
+    if general and row and row['source']=='Muse' and not row['policy'] and row['client_id']==payload.client_id:
+        return row,row
+    if not row or general:
         raise HTTPException(404,'Contacto fuera de alcance.')
     return row,allowed[payload.policy]
 
@@ -155,7 +164,7 @@ def upsert(db, profile, payload, *, automatic=False, operation='crear'):
                     and any(run.source_ids[i-1]==row['id'] for i in s['evidence'])
                     for s in run.result['suggestions'])):
             raise HTTPException(409,'Sugerencia no disponible.')
-    policy=term(db,item)
+    policy=term(db,item) if payload.policy else None
     ref=payload.reference
     if payload.intent=='renovar':
         ref=policy.effective_end_date.isoformat()
@@ -167,7 +176,7 @@ def upsert(db, profile, payload, *, automatic=False, operation='crear'):
         if row['id'] in meta['events'] and (automatic or meta['key']==key):
             return case
     opened=[c for c in previous if c.active_key]
-    if automatic and (len(opened)>1 or (opened and opened[0].active_key!=key)):
+    if automatic and payload.policy and (len(opened)>1 or (opened and opened[0].active_key!=key)):
         return None
     case=next((c for c in opened if c.active_key==key),None)
     note=payload.note or row.get('next_step') or row.get('reason') or ROUTES[payload.intent][0]
@@ -186,7 +195,7 @@ def upsert(db, profile, payload, *, automatic=False, operation='crear'):
     task=Task(id=str(uuid4()),title=ROUTES[payload.intent][0],description=note,
               status='waiting' if payload.waiting else 'pending',
               due_date=datetime.combine(payload.due,datetime.min.time()) if payload.due else None,
-              related_entity_type='contact',related_entity_id=policy.id,
+              related_entity_type='contact',related_entity_id=policy.id if policy else payload.client_id,
               metadata_json=dict(owner=owner,events=[row['id']],history=[entry],reference=ref,key=key,
                                  branch=item['branch'],module=ROUTES[payload.intent][1]))
     assign(db,task,owner)
@@ -202,7 +211,10 @@ def require_case(db,profile,task_id,revision):
     case=db.get(ContactCase,task_id)
     if not case or not can(profile,case.intent,True):
         raise HTTPException(404,'Seguimiento no disponible.')
-    item=eligible(db,profile,case.client_id,case.policy_number).get(case.policy_number)
+    allowed=eligible(db,profile,case.client_id,case.policy_number)
+    item=allowed.get(case.policy_number)
+    if not case.policy_number and allowed and case.intent in ('responder','devolver_llamada'):
+        item=dict(next(iter(allowed.values())),branch='',policy='')
     if not item or item['branch']!=case.task.metadata_json['branch']:
         raise HTTPException(404,'Póliza fuera de alcance.')
     if case.revision!=revision:
@@ -213,7 +225,7 @@ def require_case(db,profile,task_id,revision):
 def detail(db,profile,case,item):
     task=case.task
     meta=task.metadata_json
-    policy=term(db,item)
+    policy=term(db,item) if item['policy'] else None
     context=''
     opportunity_id=None
     if case.intent=='renovar':
@@ -234,7 +246,14 @@ def detail(db,profile,case,item):
                 if op and op.client_id==case.client_id and _profile_can_access(profile,op):
                     opportunity_id=op.id
                     context+=f' · {op.product_name} · {op.stage.name}'
-    return dict(**item_public(item),id=task.id,title=task.title,intent=case.intent,status=task.status,
+    grant=meta.get('policy_grant',{}).get('until')
+    if grant and datetime.fromisoformat(grant)<=datetime.utcnow():
+        grant=None
+    service=(case.intent=='enviar_poliza' and meta['owner']==profile.username
+             and profile.is_central_admin and profile.can_operate('renovaciones')
+             and can(profile,case.intent,True) and (grant or (task.status=='pending'
+             and meta['events'][-1].startswith('wa:'))))
+    return dict(**item_public(item),policy_service=bool(service),grant_until=grant+'Z' if service and grant else None,id=task.id,title=task.title,intent=case.intent,status=task.status,
                 due=task.due_date.date() if task.due_date else None,owner=meta['owner'],events=meta['events'],
                 revision=case.revision,history=meta['history'],reference=meta['reference'],context=context,
                 quote_id=meta.get('quote_id'),opportunity_id=opportunity_id,module=meta['module'],can_write=can(profile,case.intent,True),
@@ -243,6 +262,29 @@ def detail(db,profile,case,item):
 
 def item_public(item):
     return {k:item[k] for k in ('client_id','name','branch','policy')}
+
+
+def attach_links(db,profile,page,*,reply_states=None):
+    """Keep direct links available even if the separate detail request fails."""
+    guard(profile)
+    visible={row['id']:row for row in page if row['policy'] or row['source']=='Muse'}
+    if not visible:
+        return
+    clients={row['client_id'] for row in visible.values()}
+    cases=db.query(ContactCase).options(joinedload(ContactCase.task)).filter(ContactCase.client_id.in_(clients))
+    for case in cases:
+        if not can(profile,case.intent):
+            continue
+        task=case.task
+        for key in task.metadata_json['events']:
+            row=visible.get(key)
+            if (row and row['client_id']==case.client_id and row['policy']==case.policy_number
+                    and row['branch']==task.metadata_json['branch']):
+                if reply_states is not None:
+                    if case.intent in ('responder','devolver_llamada'):
+                        reply_states.setdefault(key,set()).add(task.status)
+                else:
+                    row.setdefault('linked_tasks',[]).append(dict(id=task.id,title=task.title))
 
 
 @router.get('')
@@ -257,9 +299,16 @@ def inbox(module:str='pendientes',client_id:str='',policy:str='',event_id:str=''
             Task.due_date.asc().nullslast(),Task.created_at.desc())
         if task_id:
             cases=cases.filter(ContactCase.task_id==task_id)
+        if client_id:
+            cases=cases.filter(ContactCase.client_id==client_id)
+        if policy:
+            cases=cases.filter(ContactCase.policy_number==policy)
         rows=[]
+        clients={v['client_id']:v for v in allowed.values()} if not policy else {}
         for c in cases:
             item=allowed.get(c.policy_number)
+            if not c.policy_number and c.client_id in clients and c.intent in ('responder','devolver_llamada'):
+                item=dict(clients[c.client_id],branch='',policy='')
             if not item or c.client_id!=item['client_id'] or not can(profile,c.intent):
                 continue
             meta=c.task.metadata_json
@@ -360,17 +409,130 @@ def parse_deadline(raw,stamp):
         return None
 
 
-def apply_run(db,run,profile):
+def closure_targets(db,profile,cfg,reply,records):
+    """Bind model-visible intents to an unambiguous local case and revision."""
+    from services.ai_analysis import redact
+    if (not cfg.settings.get('closures') or cfg.username!=profile.username or
+            reply['direction']!='Saliente' or reply.get('username')!=profile.username or
+            not reply.get('policy') or not reply.get('occurred_at')):
+        return {}
+    mail=(reply['source']=='Gmail' and reply.get('sent_verified') and reply.get('mine')
+          and reply.get('sender','').casefold()==profile.username.casefold()
+          and reply.get('outcome')=='Enviado' and cfg.settings.get('own_gmail'))
+    call=(reply['source']=='Manual' and reply['channel']=='Llamada' and
+          reply['outcome'].strip().casefold() in {'atendida','contestada','llamada atendida','contacto efectivo'})
+    if not (mail or call):
+        return {}
+    stamp=datetime.fromisoformat(reply['occurred_at']).astimezone(timezone.utc).replace(tzinfo=None)
+    answer=redact(reply.get('notes',''))
+    if stamp<=cfg.created_at or not answer:
+        return {}
+    cases=db.query(ContactCase).filter_by(client_id=reply['client_id'],policy_number=reply['policy']).filter(
+        ContactCase.active_key.isnot(None)).all()
+    selected={}
+    for case in cases:
+        intent=case.intent
+        task=case.task
+        meta=task.metadata_json
+        if (intent not in cfg.settings.get('automatic_intents',[]) or not can(profile,intent,True)
+                or sum(c.intent==intent for c in cases)!=1 or task.status not in ('pending','in_progress')
+                or meta['owner']!=profile.username or meta['branch']!=reply['branch']
+                or stamp<=task.created_at or reply['id'] in meta['events']):
+            continue
+        last=datetime.fromisoformat(meta['history'][-1]['at']).astimezone(timezone.utc).replace(tzinfo=None)
+        if stamp<=last:
+            continue
+        request=records.get(meta['events'][-1])
+        if (not request or request['direction']!='Entrante' or request.get('provenance')
+                or request['client_id']!=case.client_id or request['policy']!=case.policy_number
+                or not request.get('occurred_at') or request['username']!=profile.username
+                or datetime.fromisoformat(request['occurred_at']).astimezone(timezone.utc).replace(tzinfo=None)>=stamp):
+            continue
+        if call:
+            if intent!='devolver_llamada':
+                continue
+        else:
+            same_thread=(request['source']=='Gmail' and request.get('thread_id')
+                         and request['thread_id']==reply.get('thread_id')
+                         and request['sender'].casefold()==reply['recipient'].casefold())
+            if intent=='responder':
+                if not same_thread:
+                    continue
+            elif intent in ('enviar_factura','enviar_poliza','cotizar'):
+                if re.search(r'(?i)\b(?:mañana|pendiente|después|enviaré|enviaremos|falta|no puedo|aún no|todavía no)\b',answer):
+                    continue
+                if intent not in reply.get('documents',[]):
+                    continue
+                if not same_thread and not re.search(r'(?<!\w)'+re.escape(case.policy_number)+r'(?!\w)',reply['reason']):
+                    continue
+                if request['source']=='Gmail' and request['sender'].casefold()!=reply['recipient'].casefold():
+                    continue
+            else:
+                continue
+        # A separate tracked request in the same chat (e.g. invoice after
+        # policy) is not an amendment to this obligation.
+        separate={key for other in cases if other.intent!=intent
+                  for key in other.task.metadata_json['events']}
+        if any(r['id'] not in separate and r['direction']=='Entrante' and r['client_id']==case.client_id
+               and r['policy']==case.policy_number and r.get('occurred_at')
+               and r.get('thread_id') and r.get('thread_id')==request.get('thread_id')
+               and r['occurred_at']>request['occurred_at'] for r in records.values()):
+            continue
+        text=redact(request.get('notes','') or request.get('reason',''))
+        if request.get('name'):
+            text=re.sub(re.escape(request['name']),'[cliente]',text,flags=re.I)
+        if not text or len(text)>1200:
+            continue
+        selected[intent]=(case.task_id,case.revision,text.replace(case.policy_number,'[póliza]'))
+    return selected
+
+
+def close_from_reply(db,run,profile,cfg,records,targets):
+    suggestions=run.result['suggestions']
+    if (not cfg.settings.get('auto_close') or len(suggestions)!=1 or len(run.source_ids)!=1
+            or not targets or not cfg.settings.get('closures')):
+        return False
+    suggestion=suggestions[0]
+    intent=suggestion['intent']
+    if (intent not in targets or suggestion['evidence']!=[1] or suggestion['deadline_text']
+            or suggestion['waiting_for']!='TAIICO'):
+        return False
+    reply=records[run.source_ids[0]]
+    current=closure_targets(db,profile,cfg,reply,records)
+    if current.get(intent)!=targets[intent]:
+        return False
+    task_id,revision,_=current[intent]
+    case,_=require_case(db,profile,task_id,revision)
+    task=case.task
+    previous=task.status
+    task.status='completed'
+    task.completed_at=datetime.utcnow()
+    case.active_key=None
+    note='Cierre por IA · '+('Llamada atendida' if reply['channel']=='Llamada' else
+                            'Respuesta enviada por Gmail' if intent=='responder' else 'Correo enviado con adjunto compatible')
+    run.result={**run.result,'closed_task_id':task.id}
+    record(db,case,action(profile.username,note,previous=previous,status='completed',
+                          automatic=True,event_id=reply['id'],run_id=run.id),
+           events=[*task.metadata_json['events'],reply['id']])
+    return True
+
+
+def apply_run(db,run,profile,*,targets=None):
     """Apply only fresh, unambiguous suggestions under a versioned opt-in."""
-    from services.ai_observation import latest, access
+    from services.ai_observation import latest, access, sources
     cfg=latest(db)
     if (not cfg or cfg.revision!=run.revision or cfg.settings['mode']!='acciones'
             or run.historical or run.state!='listo' or run.result.get('review') or run.feedback):
         return
     access(profile)
     guard(profile,True)
-    records={r['id']:r for r in timeline(db,eligible(db,profile)) if r['id'] in run.source_ids}
-    if set(records)!=set(run.source_ids):
+    records=sources(db,profile)
+    if not set(run.source_ids).issubset(records):
+        return
+    if any(s['operation']=='posible_cierre' for s in run.result['suggestions']):
+        if not close_from_reply(db,run,profile,cfg,records,targets):
+            run.state='revisar'
+            run.result={**run.result,'review':True}
         return
     for s in run.result['suggestions']:
         if s['intent'] not in cfg.settings.get('automatic_intents',[]) or s['operation']=='posible_cierre':

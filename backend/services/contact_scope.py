@@ -1,4 +1,5 @@
 """MetLife direct portfolio. Delivery exceptions never confer ownership."""
+import re
 from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
@@ -65,6 +66,22 @@ def direct_branch(index, number, product, rfc):
 
 def eligible(db, profile, client_id=None, policy=None):
     authorize(profile)
+    return _portfolio(db, profile, client_id, policy)
+
+
+def authorize_mail(profile):
+    """Called only after checking the separate per-mailbox authorization."""
+    if not (profile.is_admin and profile.can_read('configuracion_mail') and
+            profile.can_read('clientes') and profile_allows_insurer(profile, 'metlife')):
+        raise HTTPException(403, 'Revisa los permisos de Mail, Clientes y MetLife.')
+
+
+def mail_portfolio(db, profile):
+    authorize_mail(profile)
+    return _portfolio(db, profile, None, None)
+
+
+def _portfolio(db, profile, client_id, policy):
     index = portfolio_index()
     visible = scope_client_query(db.query(Client), profile).with_entities(Client.id)
     query = db.query(Policy.policy_number, Policy.product_id, Client.id, Client.full_name,
@@ -82,3 +99,27 @@ def eligible(db, profile, client_id=None, policy=None):
             result[number] = dict(client_id=cid, name=name, branch=branch, policy=number,
                                   email=email or '', phone=phone or '')
     return result
+
+
+def referenced_policy(text, direct, mixed):
+    """Return a direct policy, an empty general reference, or None to exclude."""
+    tokens=set(re.findall(r'(?<!\w)[0-9]+(?!\w)',text))
+    hits=tokens.intersection(direct)
+    if len(hits)>1:
+        return None
+    if not hits:
+        return None if mixed else ''
+    number=next(iter(hits))
+    if mixed:
+        # A phone, amount or unrelated folio must never grant portfolio access.
+        if len(number)<5 or any(len(t)>=5 and t!=number for t in tokens):
+            return None
+        label=r'(?i)\b(?:p[oó]liza(?:\s+(?:de\s+)?(?:vida|gmm))?|vida|gmm)\s*(?:n[úu]m(?:ero)?\.?|no\.?)?\s*[:#-]?\s*'
+        if not re.search(label+re.escape(number)+r'(?![\w/-])',text):
+            return None
+    return number
+
+
+def branch_conflict(text,item):
+    labels={s.upper() for s in re.findall(r'(?i)\b(vida|gmm)\b(?=\s*[:#-]?\s*'+re.escape(item['policy'])+r'\b)',text)}
+    return bool(labels-{item['branch'].upper()})

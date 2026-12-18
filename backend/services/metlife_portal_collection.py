@@ -76,6 +76,10 @@ def portal_collection_index():
                 timestamp = checked_timestamp(step.completed_at)
                 if timestamp and (not value['checked_at'] or timestamp > value['checked_at']):
                     value['checked_at'] = timestamp
+        for task in tasks:
+            outcome = (task.normalized_payload or {}).get("renewal_outcome")
+            if outcome:
+                indexed.setdefault(task_keys[task.id], {})["renewal_outcome"] = outcome
         return indexed
     finally:
         db.close()

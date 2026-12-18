@@ -99,6 +99,7 @@ class WhatsAppMultipleRecipientTests(unittest.IsolatedAsyncioTestCase):
             "WHATSAPP_TEST_RECIPIENTS": "525530741488,525539054301",
             "WHATSAPP_TEST_ALLOWLIST": "525530741488,525539054301",
             "WHATSAPP_TEST_MODE": "true",
+            "WHATSAPP_SEND_ENABLED": "true",
         }
 
         class FakeResponse:
@@ -141,3 +142,14 @@ class WhatsAppMultipleRecipientTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_renewal_test_send_respects_global_pause():
+    import asyncio
+    import pytest
+    from fastapi import HTTPException
+    with patch.dict(os.environ, {'WHATSAPP_SEND_ENABLED':'false'}), patch('services.whatsapp.httpx.AsyncClient') as client:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(send_test_renewal_whatsapp_to_configured_recipients(None))
+        assert error.value.status_code==409
+        client.assert_not_called()

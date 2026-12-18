@@ -154,11 +154,13 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
 
         const fileName = `${prefix}_${new Date().toISOString().split('T')[0]}.xlsx`;
         if (insurer === 'Metlife' && activeTab === 'GMM') {
-            data = data.map(({ PAGADOHASTA, PAGADO_HASTA_BASE, ULTIMA_CONSULTA_PORTAL, ...row }) => ({
+            data = data.map(({ PAGADOHASTA, PAGADO_HASTA_BASE, ULTIMA_CONSULTA_PORTAL, RESULTADO_AGENTE, REINTENTO_AGENTE, ...row }) => ({
                 ...row,
                 'Pagado Hasta (base)': PAGADO_HASTA_BASE,
                 'Pagado Hasta (portal)': PAGADOHASTA,
                 'Última consulta al portal (UTC)': ULTIMA_CONSULTA_PORTAL,
+                'Resultado del agente': RESULTADO_AGENTE,
+                'Próximo reintento': REINTENTO_AGENTE,
             }));
         }
         exportToExcel(data, fileName);
@@ -325,6 +327,12 @@ export function RenovacionesView({ vidaRenewals = [], gmmRenewals = [], suraRene
         { header: 'Nombre', accessorKey: 'NOMBRE' as keyof RenovacionGMM },
         { header: 'Promotoría', accessorKey: 'PROMOTORIA' as keyof RenovacionGMM },
         { header: 'Promotoría KC', accessorKey: 'PROMOTORIA_KC' as keyof RenovacionGMM },
+        {
+            header: 'Resultado del agente',
+            accessorKey: 'RESULTADO_AGENTE' as keyof RenovacionGMM,
+            filterChoices: ['Renovación enviada', 'Documentación pendiente de publicación', 'Póliza no localizada', 'Revisión manual necesaria', 'Error técnico'],
+        },
+        { header: 'Próximo reintento', accessorKey: 'REINTENTO_AGENTE' as keyof RenovacionGMM },
         { header: 'Estatus Renovación', accessorKey: 'ESTATUS_DE_RENOVACION' as keyof RenovacionGMM, filterChoices: ['Cancelada', 'Cliente no tomará renovacion'] },
         {
             header: 'Expediente',

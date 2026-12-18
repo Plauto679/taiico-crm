@@ -245,6 +245,10 @@ def _cached_metlife_gmm_agents(
             "PROMOTORIA_KC": str(payload.get("promotoria_kc") or ""),
             "PAGADO_HASTA_BASE": format_date(payload.get("paid_until_date")),
         }
+        previous = indexed.get((policy_number, deadline_key))
+        if previous and (previous.get("AGENT_CONFLICT") or
+                         normalize_agent_match_key(previous["AGENTE"]) != normalize_agent_match_key(agent["AGENTE"])):
+            agent["AGENT_CONFLICT"] = "1"
         indexed[(policy_number, deadline_key)] = agent
         indexed[(policy_number, "")] = agent
     return indexed
@@ -269,10 +273,16 @@ def _cached_metlife_vida_agents(
     """Index Vida agent fields from the current canonical workbook version."""
     del modified_time_ns, size
     parsed_rows, _issues = parse_metlife_vida_renewal_workbook(Path(workbook_path))
+    from services.vida_identity import verified_alias_number
+    with SessionLocal() as db:
+        aliases = {alias: p.policy_number for p in db.query(Policy).filter_by(
+            insurer_id="metlife", product_id="prod_met_vida"
+        ) if (alias := verified_alias_number(p))}
     indexed: dict[tuple[str, str], dict[str, str]] = {}
     for row in parsed_rows:
         payload = row.normalized_payload
         policy_number = str(payload.get("policy_number") or "").strip()
+        policy_number = aliases.get(policy_number, policy_number)
         if not policy_number:
             continue
         renewal_deadline = payload.get("renewal_deadline")
@@ -282,6 +292,10 @@ def _cached_metlife_vida_agents(
             "NOMBRE": str(payload.get("agent_name") or ""),
             "PROMOTORIA_KC": str(payload.get("promotoria_kc") or ""),
         }
+        previous = indexed.get((policy_number, deadline_key))
+        if previous and (previous.get("AGENT_CONFLICT") or
+                         normalize_agent_match_key(previous["AGENTE"]) != normalize_agent_match_key(agent["AGENTE"])):
+            agent["AGENT_CONFLICT"] = "1"
         indexed[(policy_number, deadline_key)] = agent
         indexed[(policy_number, "")] = agent
     return indexed
@@ -613,7 +627,7 @@ def upsert_retrieval_task(db, payload: dict) -> tuple[PolicyDocumentRetrievalTas
                 if preserve_recovered_rfc:
                     normalized_payload["rfc"] = existing.rfc
                 for key, value in (existing.normalized_payload or {}).items():
-                    if key == "collection_check" or (preserve_recovered_rfc and key.startswith("rfc_recovered_")):
+                    if key in {"collection_check", "renewal_outcome"} or (preserve_recovered_rfc and key.startswith("rfc_recovered_")):
                         normalized_payload[key] = value
                 setattr(existing, field, normalized_payload)
                 continue
@@ -694,6 +708,7 @@ def drive_folder_attachments(
     service=None,
     max_bytes: Optional[int] = None,
     max_count: Optional[int] = None,
+    expected_policy: Optional[str] = None,
 ) -> List[dict]:
     folder_id = drive_file_id_from_url(folder_url)
     if not folder_id:
@@ -710,11 +725,21 @@ def drive_folder_attachments(
     service = service or build_drive_service()
     metadata = service.files().get(
         fileId=folder_id,
-        fields="id,name,mimeType",
+        fields="id,name,mimeType,trashed",
         supportsAllDrives=True,
     ).execute()
+    if metadata.get("trashed"):
+        raise DriveAttachmentError("El expediente está en la papelera de Drive. Restaura la carpeta o guarda el enlace vigente antes de enviar.")
     if metadata.get("mimeType") != DRIVE_FOLDER_MIME_TYPE:
         raise DriveAttachmentError("El enlace del expediente debe apuntar a una carpeta de Drive")
+
+    # Only match explicitly numbered renewal folders, never dates or generic names.
+    numbered = re.search(r"\brenovaci[oó]n\s+p[oó]liza\s+(\d+)(?=\s|$)", metadata.get("name") or "", re.I)
+    if expected_policy and expected_policy.isdigit() and numbered and numbered[1].lstrip("0") != expected_policy.lstrip("0"):
+        raise DriveAttachmentError(
+            f"La carpeta de Drive indica la póliza {numbered[1]} y estás preparando la {expected_policy}. "
+            "Revisa y guarda el enlace correcto antes de enviar."
+        )
 
     items: List[dict] = []
     page_token = None
@@ -1753,6 +1778,8 @@ def load_upcoming_renewals(start_date, end_date, days, insurer, type, profile, *
                         "NOMBREL": pol.client.full_name if pol.client else "",
                         "DEDUCIBLE": 0.0,
                         "PAGADOHASTA": portal.get("paid_until"),
+                        "RESULTADO_AGENTE": portal.get("renewal_outcome", {}).get("label"),
+                        "REINTENTO_AGENTE": portal.get("renewal_outcome", {}).get("retry_on"),
                         "PAGADO_HASTA_BASE": gmm_agents.get(
                             (str(pol.policy_number).strip(), format_date(ren.renewal_deadline)), {}
                         ).get("PAGADO_HASTA_BASE"),
@@ -1970,7 +1997,9 @@ async def send_renewal_email_endpoint(
                             "content": f.read()
                         })
             elif drive_file_id_from_url(exp_path):
-                attachments = drive_folder_attachments(exp_path)
+                attachments = drive_folder_attachments(
+                    exp_path, expected_policy=policy.policy_number if policy.insurer_id == "metlife" else None
+                )
             elif exp_path.startswith("http"):
                 body += f"\n\nLink al expediente: {exp_path}"
                 
@@ -2123,7 +2152,9 @@ async def send_renewal_agent_email_endpoint(
                             }
                         )
             elif drive_file_id_from_url(exp_path):
-                attachments = drive_folder_attachments(exp_path)
+                attachments = drive_folder_attachments(
+                    exp_path, expected_policy=policy.policy_number if policy.insurer_id == "metlife" else None
+                )
             elif exp_path.startswith("http"):
                 body += f"\n\nLink al expediente: {exp_path}"
 

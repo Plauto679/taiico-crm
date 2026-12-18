@@ -2587,6 +2587,11 @@ def create_emision_servicios_pending(
     background_tasks: BackgroundTasks,
     profile: AccessProfile = Depends(require_module_access("pendientes", operation=True)),
 ):
+    return register_service_pending(request, profile, background_tasks)
+
+
+def register_service_pending(request: EmisionServiciosCreateRequest, profile: AccessProfile,
+                             background_tasks: BackgroundTasks | None, *, notify: bool = True):
     allowed_requests = GMM_REQUEST_OPTIONS if request.casificacion == "GMM" else VIDA_REQUEST_OPTIONS
     selected_requests = split_request_types(request.solicitud_de)
     invalid_requests = [
@@ -2635,6 +2640,7 @@ def create_emision_servicios_pending(
         created_by=profile.username,
         request_id=request.request_id,
         background_tasks=background_tasks,
+        notify=notify,
     )
 
 
@@ -2732,6 +2738,7 @@ def _create_pending_record(
     created_by: str = "",
     request_id: str = "",
     background_tasks: BackgroundTasks | None = None,
+    notify: bool = True,
 ):
     client_name = clean_cell(
         values.get("Contratante")
@@ -2785,6 +2792,8 @@ def _create_pending_record(
                 response["folder_warning"] = (
                     f"El registro se guardó, pero no fue posible crear su carpeta: {exc}"
                 )
+        if not notify:
+            return response
         if background_tasks:
             background_tasks.add_task(
                 _notify_assigned_responsible,

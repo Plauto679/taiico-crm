@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.taiico.crm.metlife-chrome</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/albertoalfaromendoza/Desktop/Taiico Antigravity AI OS/Taiico Local - Antigravity CRM/taiico-crm/.venv/bin/python</string>
+        <string>/Users/albertoalfaromendoza/Desktop/Taiico Antigravity AI OS/Taiico Local - Antigravity CRM/taiico-crm/backend/jobs/watch_metlife_chrome.py</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/albertoalfaromendoza/Desktop/Taiico Antigravity AI OS/Taiico Local - Antigravity CRM/taiico-crm</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>/Users/albertoalfaromendoza</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StartInterval</key>
+    <integer>30</integer>
+    <key>AbandonProcessGroup</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>/Users/albertoalfaromendoza/Desktop/Taiico Antigravity AI OS/Taiico Local - Antigravity CRM/taiico-crm/.runtime/logs/metlife-chrome.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/albertoalfaromendoza/Desktop/Taiico Antigravity AI OS/Taiico Local - Antigravity CRM/taiico-crm/.runtime/logs/metlife-chrome-error.log</string>
+</dict>
+</plist>

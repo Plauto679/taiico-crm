@@ -4,6 +4,7 @@ export interface Cliente {
     rfc?: string | null;
     correo?: string | null;
     telefono?: string | null;
+    whatsapp_renovaciones?: boolean | null;
     estado_identidad?: 'prospect' | 'identified' | string;
     expediente_id?: string | null;
     expediente_url?: string | null;

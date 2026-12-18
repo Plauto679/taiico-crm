@@ -11,6 +11,7 @@ from adapters.metlife_gmm_portal import (
     SEARCH_RESULT_TIMEOUT_MS,
     MetLifeGmmPortalAdapter,
     MetLifePortalAdapterError,
+    MetLifePortalMfaRequired,
     MetLifeGmmPortalTask,
     ensure_persistent_chrome,
     policy_candidate_match_score,
@@ -123,6 +124,77 @@ class MetLifeGmmMfaContinuationTests(unittest.TestCase):
         self.assertIs(selected, new_page)
         context.new_page.assert_not_called()
 
+    def test_active_clients_tab_survives_stale_sso_and_root_tabs(self):
+        adapter = self.make_adapter()
+        root, stale, active = MagicMock(), MagicMock(), MagicMock()
+        root.url = "https://agentes.metlife.mx/"
+        root.locator.return_value.is_visible.return_value = False
+        stale.url = "https://federate.sso.metlife.com/as/test/resume/as/"
+        stale.locator.return_value.inner_text.return_value = "Página caducada"
+        active.url = root.url + "app/graph-clients"
+        context = MagicMock(pages=[root, stale, active])
+        page = portal_page(context, root.url)
+        self.assertIs(page, active)
+        self.assertEqual(adapter.prepare_clientes_beta_with_recovery(context, page), (active, True, False))
+        active.close.assert_not_called()
+        active.goto.assert_not_called()
+
+    def test_submit_code_does_not_request_a_replacement(self):
+        page = MagicMock()
+        self.make_adapter().continue_mfa(page, "000000")
+        button = page.get_by_role.call_args.kwargs["name"]
+        self.assertTrue(button.search("Enviar"))
+        self.assertFalse(button.search("Reenviar"))
+
+    def test_resume_targets_only_metlife_verification_form(self):
+        adapter = self.make_adapter()
+        form, login, other = MagicMock(), MagicMock(), MagicMock()
+        form.url = login.url = "https://federate.sso.metlife.com/as/test/resume/as/"
+        other.url = "https://example.com/"
+        form.locator.return_value.is_visible.return_value = False
+        form.locator.return_value.inner_text.return_value = "Ingresa el código"
+        login.locator.return_value.is_visible.return_value = True
+        self.assertIs(adapter.verification_page(MagicMock(pages=[form, login, other])), form)
+        other.locator.assert_not_called()
+
+    def test_worker_resumes_after_operator_login_without_restarting(self):
+        adapter = MetLifeGmmPortalAdapter(operator_wait_seconds=180)
+        page = MagicMock()
+        page.url = "https://federate.sso.metlife.com/as/test/"
+        adapter.login = MagicMock(side_effect=MetLifePortalMfaRequired("MFA_REQUIRED: verify"))
+        page.locator.return_value.is_visible.return_value = False
+        self.assertFalse(adapter.prepare_clientes_beta(page))
+        adapter.login.assert_called_once_with(page)
+        page.bring_to_front.assert_called_once()
+        self.assertEqual(page.wait_for_function.call_args.kwargs["timeout"], 180000)
+        self.assertEqual(page.goto.call_args.args[0], "https://agentes.metlife.mx/app/graph-clients")
+        page.locator.return_value.wait_for.assert_called_once_with(state="visible", timeout=30000)
+
+    def test_worker_timeout_preserves_verification_window(self):
+        adapter = MetLifeGmmPortalAdapter(operator_wait_seconds=180)
+        page = MagicMock()
+        page.url = "https://federate.sso.metlife.com/as/test/"
+        page.locator.return_value.inner_text.return_value = "Código por correo electrónico"
+        adapter.portal_credentials = MagicMock(return_value=("test", "test"))
+        page.wait_for_function.side_effect = TimeoutError()
+        adapter.restart_new_portal = MagicMock()
+        with self.assertRaisesRegex(MetLifePortalMfaRequired, "MFA_REQUIRED"):
+            adapter.prepare_clientes_beta_with_recovery(MagicMock(pages=[page]), page)
+        adapter.restart_new_portal.assert_not_called()
+        page.close.assert_not_called()
+
+    def test_sso_challenge_does_not_trigger_second_login(self):
+        adapter = self.make_adapter()
+        page = MagicMock()
+        page.url = "https://federate.sso.metlife.com/as/test/resume/as/"
+        page.locator.return_value.inner_text.return_value = "Código por correo electrónico"
+        adapter.portal_credentials = MagicMock(return_value=("test", "test"))
+        adapter.restart_new_portal = MagicMock()
+        with self.assertRaises(MetLifePortalMfaRequired):
+            adapter.prepare_clientes_beta_with_recovery(MagicMock(pages=[page]), page)
+        adapter.restart_new_portal.assert_not_called()
+        page.goto.assert_not_called()
+
     def test_expired_session_restarts_all_new_portal_tabs_and_preserves_old_portal(self):
         adapter = self.make_adapter()
         old_page = MagicMock()
@@ -162,6 +234,7 @@ class MetLifeGmmMfaContinuationTests(unittest.TestCase):
         fresh_page = MagicMock()
         context = MagicMock()
         context.pages = [stale_page]
+        stale_page.locator.return_value.inner_text.return_value = "Página caducada"
         adapter.restart_new_portal = MagicMock(return_value=fresh_page)
         adapter.prepare_clientes_beta = MagicMock(return_value=False)
 
@@ -182,7 +255,6 @@ class MetLifeGmmMfaContinuationTests(unittest.TestCase):
         fresh_page = MagicMock()
         context = MagicMock()
         context.pages = [stale_page]
-        adapter.context_has_expired_session = MagicMock(return_value=False)
         adapter.restart_new_portal = MagicMock(return_value=fresh_page)
         adapter.prepare_clientes_beta = MagicMock(
             side_effect=[TimeoutError("checkbox did not become visible"), False]
@@ -258,7 +330,8 @@ class MetLifeGmmMfaContinuationTests(unittest.TestCase):
         code_input.wait_for.assert_called_once_with(state="visible", timeout=15_000)
         code_input.fill.assert_called_once_with("123456")
         submit.click.assert_called_once_with()
-        page.wait_for_selector.assert_called_once_with("text=Clientes Beta", timeout=120_000)
+        self.assertEqual(page.wait_for_function.call_args.kwargs["timeout"], 120_000)
+        self.assertIn("Clientes Beta", page.wait_for_function.call_args.args[0])
 
     def test_continue_mfa_can_confirm_code_entered_in_headed_browser(self):
         adapter = self.make_adapter()
@@ -268,7 +341,20 @@ class MetLifeGmmMfaContinuationTests(unittest.TestCase):
 
         page.locator.assert_not_called()
         page.get_by_role.assert_not_called()
-        page.wait_for_selector.assert_called_once_with("text=Clientes Beta", timeout=120_000)
+        self.assertEqual(page.wait_for_function.call_args.kwargs["timeout"], 120_000)
+        self.assertIn("Clientes Beta", page.wait_for_function.call_args.args[0])
+
+    def test_dashboard_with_clientes_instead_of_beta(self):
+        adapter = self.make_adapter()
+        page = MagicMock(url="https://agentes.metlife.mx/")
+        page.locator.return_value.inner_text.return_value = "Mi perfil\nTablero\nClientes\nReportes"
+        adapter.portal_credentials = MagicMock(return_value=("test", "test"))
+        adapter.login(page)
+        adapter.open_clientes_beta(page)
+        page.locator.return_value.fill.assert_not_called()
+        self.assertEqual(page.goto.call_args.args[0], "https://agentes.metlife.mx/app/graph-clients")
+        self.assertFalse(adapter.dashboard_ready(page, "Clientes"))
+        self.assertFalse(adapter.dashboard_ready(MagicMock(url="https://other.example/"), "Clientes Beta"))
 
     def test_open_clientes_beta_uses_first_matching_button(self):
         adapter = self.make_adapter()

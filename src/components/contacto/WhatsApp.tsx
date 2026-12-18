@@ -30,7 +30,7 @@ export function WhatsAppStatus(){
   </div>;
 }
 
-type Message={id:string;direction:string;username:string|null;mine?:boolean;media?:boolean;kind?:string;notes:string;occurred_at:string|null};
+type Message={can_reply?:boolean;id:string;direction:string;username:string|null;mine?:boolean;media?:boolean;kind?:string;notes:string;occurred_at:string|null};
 export function WhatsAppActions({row,refresh}:{row:Message;refresh:()=>void}){
   const [mode,choose]=useState('');
   const [text,write]=useState('');
@@ -54,7 +54,7 @@ export function WhatsAppActions({row,refresh}:{row:Message;refresh:()=>void}){
     {row.media&&<a href={'/api'+url+'media'} download className="font-semibold text-blue-700">Descargar adjunto</a>}
     {!row.username&&<button className={button} disabled={busy} onClick={()=>run('claim')}>Tomar mensaje</button>}
     {row.mine&&!mode&&<>
-      {recent?<button className={button} onClick={()=>choose('reply')}>Responder por WhatsApp</button>:<span>Ventana de respuesta cerrada.</span>}
+      {!row.can_reply?<span className="text-slate-500">Envíos de WhatsApp desactivados</span>:recent?<button className={button} onClick={()=>choose('reply')}>Responder por WhatsApp</button>:<span>Ventana de respuesta cerrada.</span>}
       {row.kind==='audio'&&<button className={button} onClick={()=>{choose('transcript');write(row.notes);}}>Transcribir audio</button>}
     </>}
     {mode&&<div className="w-full space-y-3">

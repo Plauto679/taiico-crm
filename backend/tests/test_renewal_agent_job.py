@@ -127,6 +127,10 @@ class RenewalAgentJobTests(unittest.TestCase):
 
         self.assertFalse(is_portal_failure(result))
 
+    def test_collection_login_failure_is_not_missing_policy(self):
+        self.assertTrue(is_portal_failure({"steps":[{"step_name":"collection_open_new_portal",
+            "status":"failed","error_message":"Unknown MetLife login state"}]}))
+
     def test_real_portal_timeout_still_counts_as_portal_outage(self):
         result = {
             "steps": [
@@ -256,7 +260,7 @@ class RenewalAgentJobTests(unittest.TestCase):
             )
             with patch.dict(
                 os.environ,
-                {"RENEWAL_EMAIL_INTERNAL_ONLY": "false"},
+                {"RENEWAL_EMAIL_INTERNAL_ONLY": "false", "WHATSAPP_RENEWALS_ENABLED": "false"},
                 clear=False,
             ), patch(
                 "jobs.run_renewal_agent.update_task_attempt",
@@ -708,8 +712,12 @@ class RenewalAgentJobTests(unittest.TestCase):
             os.environ.pop("RENEWAL_AGENT_AUTOMATION_WINDOW_DAYS", None)
             self.assertEqual(renewal_cutoff(now), date(2026, 9, 11))
 
-    def test_whatsapp_is_disabled_in_daily_job(self):
-        self.assertFalse(WHATSAPP_ENABLED)
+    def test_whatsapp_requires_specific_renewal_switch(self):
+        from services.renewal_whatsapp import active
+        with patch.dict(os.environ, {"WHATSAPP_CONTACT_ENABLED":"true"}, clear=True):
+            self.assertFalse(active())
+            os.environ["WHATSAPP_RENEWALS_ENABLED"]="true"
+            self.assertTrue(active())
 
     def test_missing_client_email_message_is_explicit(self):
         body = missing_client_email_body(
@@ -980,7 +988,7 @@ class RenewalAgentJobTests(unittest.TestCase):
 
         execute.assert_called_once()
         self.assertEqual(state["last_started_date"], "2026-07-28")
-        self.assertFalse(state["whatsapp_enabled"])
+        self.assertEqual(state["whatsapp_enabled"], WHATSAPP_ENABLED)
 
 
 if __name__ == "__main__":

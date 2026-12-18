@@ -22,6 +22,12 @@ class SearchInput(Input):
     query: str = Field(max_length=4000)
 
 
+class BirthdayListInput(Input):
+    period: Literal['today', 'week', 'month']
+    limit: int = Field(default=100, ge=1, le=100)
+    cursor: str | None = Field(default=None, max_length=2048)
+
+
 class ClientInput(Input):
     client_id: str = Field(min_length=1, max_length=256)
 
@@ -161,3 +167,15 @@ class FinanceFlowInput(Input):
     days: int = Field(default=90, ge=7, le=730)
     page: int = Field(default=1, ge=1, le=100000)
     page_size: int = Field(default=50, ge=1, le=100)
+
+
+class PendingOptionsInput(Input):
+    policy_number: str = Field(pattern=r'^[0-9A-Za-z][0-9A-Za-z./_-]{0,99}$')
+    responsible_query: str = Field(min_length=2, max_length=254, pattern=r'\S{2}')
+
+
+class CreatePendingInput(Input):
+    policy_number: str = Field(pattern=r'^[0-9A-Za-z][0-9A-Za-z./_-]{0,99}$')
+    responsible_email: str = Field(min_length=3, max_length=254)
+    request_type: str = Field(min_length=1, max_length=150)
+    request_id: str = Field(pattern=r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')

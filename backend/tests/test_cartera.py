@@ -60,6 +60,39 @@ class CarteraModuleTests(unittest.TestCase):
         db.commit()
         db.close()
 
+    def test_verified_vida_number_survives_short_cartera_import(self):
+        from services.ingestion import find_policy_match
+        from services.vida_identity import find_vida_alias
+        db = self.Session()
+        client = Client(full_name="Prueba", responsible_user_id="usr_pamela")
+        db.add_all([client, Insurer(id="metlife", name="MetLife"),
+                    Product(id="prod_met_vida", insurer_id="metlife", name="Vida", branch="VIDA")])
+        db.flush()
+        policy = Policy(policy_number="0001234567", client_id=client.id, insurer_id="metlife",
+                        product_id="prod_met_vida", effective_start_date=date(2025, 1, 1),
+                        effective_end_date=date(2026, 1, 1), premium_amount=100,
+                        payment_frequency="annual", responsible_user_id="usr_pamela")
+        db.add(policy)
+        db.commit()
+        self.assertIsNone(find_vida_alias(db, "1234567"))
+        policy.metadata_json = {"vida_number_alias": "1234567"}
+        db.commit()
+        self.assertIsNone(find_policy_match(db, "metlife", "1234567", branch="GMM")[0])
+        self.assertIs(find_policy_match(db, "metlife", "1234567", branch="VIDA")[0], policy)
+        workbook = Workbook()
+        workbook.active.title = "Vida"
+        workbook.active.append(["Poliza", "Contratante", "Prospectador", "Porcentaje"])
+        workbook.active.append([1234567, "Prueba", "ANA", 0.5])
+        output = io.BytesIO()
+        workbook.save(output)
+        with patch.object(cartera, "_invalidate_data_cache"):
+            result = cartera.sync_cartera_source("metlife", contents=output.getvalue(), db=db)
+        self.assertEqual(result["created"], 0)
+        self.assertEqual(result["updated"], 1)
+        self.assertEqual(db.query(Policy).one().policy_number, "0001234567")
+        self.assertEqual(db.query(Client).count(), 1)
+        db.close()
+
     def test_manual_records_allow_missing_contractor_without_merging_clients(self):
         profile = SimpleNamespace(is_agent=False)
         with patch.object(cartera, "SessionLocal", self.Session), \

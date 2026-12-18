@@ -1,4 +1,7 @@
 """Per-account Gmail synchronization. IMAP EXAMINE and PEEK, never mutate the mailbox."""
+from calendar import monthrange
+from zoneinfo import ZoneInfo
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -22,7 +25,7 @@ from services import mail_configuration as mail
 from services.auth import get_access_profile, list_access_profiles
 from sqlalchemy import func
 from services.authorization import current_access_profile
-from services.contact_scope import authorize, eligible
+from services.contact_scope import authorize, authorize_mail, eligible, mail_portfolio, referenced_policy, branch_conflict
 
 OWNER = 'alberto.alfaro@taiico.com'
 ROOT = Path(__file__).resolve().parents[2] / '.runtime' / 'contact-gmail'
@@ -56,9 +59,9 @@ def granted(account, state):
 
 def access(profile=Depends(current_access_profile)):
     account = profile.username.casefold()
-    if not profile.can_read('configuracion_mail') or not granted(account, read_state(account)):
+    if not account.endswith('@taiico.com') or not granted(account, read_state(account)):
         raise HTTPException(403, 'La cuenta no tiene permiso para sincronizar.')
-    authorize(profile,write=True)
+    authorize_mail(profile)
     return profile
 
 
@@ -159,10 +162,9 @@ def match(msg,index,account=OWNER):
         return None
     subject=str(msg.get('Subject',''))
     # Avoid silently choosing one of several policies using the customer's name.
-    matches=numbers[cid].intersection(re.findall(r'(?<!\w)\d{5,}(?!\w)',subject))
-    if len(matches)>1 or (cid in mixed and len(matches)!=1):
+    number=referenced_policy(subject,numbers[cid],cid in mixed)
+    if number is None:
         return None
-    number=next(iter(matches),'')
     if not number and len(numbers[cid])==1:
         number=next(iter(numbers[cid]))
     return cid,number,sender,other
@@ -198,11 +200,16 @@ def headers(m,state,now):
     validity=m.response('UIDVALIDITY')[1][0].decode()
     start=state.get('start') or (now-timedelta(days=7)).isoformat()
     last=state.get('uid',0) if validity==state.get('validity') else 0
-    if last:
+    end=datetime.fromisoformat(state['end']) if state.get('end') else None
+    if last and not end:
         criteria=['UID',str(last+1)+':*']
     else:
         since=datetime.fromisoformat(start)-timedelta(days=1)
         criteria=['SINCE',since.strftime('%d-%b-%Y')]
+    if end:
+        criteria.extend(['BEFORE',(end+timedelta(days=2)).strftime('%d-%b-%Y')])
+        if last:
+            criteria.extend(['UID',str(last+1)+':*'])
     status,values=m.uid('search',None,'UNDELETED','UNDRAFT',*criteria)
     if status!='OK':
         raise RuntimeError('search')
@@ -215,30 +222,49 @@ def headers(m,state,now):
                 return re.search(rb'\b'+name+rb' (\d+)',meta)[1].decode()
             stamp=datetime.strptime(re.search(rb'INTERNALDATE "([^"]+)"',meta)[1].decode().strip(),
                                     '%d-%b-%Y %H:%M:%S %z').astimezone(timezone.utc)
-            if stamp<datetime.fromisoformat(start):
+            if stamp<datetime.fromisoformat(start) or (end and stamp>end):
                 continue
             records.append((field(b'UID'),field(b'X-GM-MSGID'),field(b'X-GM-THRID'),
                             int(field(b'RFC822.SIZE')),stamp,BytesParser(policy=policy.default).parsebytes(raw,headersonly=True)))
         yield records,dict(validity=validity,uid=max(map(int,group)),start=start)
 
 
-def scan(account=OWNER, *,preview=False):
+def active(account,job):
+    state=read_state(account)
+    if not state.get('enabled') or not granted(account,state):
+        return False
+    current=state.get('history') or {}
+    return job is None or (current.get('id')==job['id'] and current.get('status')=='running')
+
+
+def share_existing(db,event,account,cid,number):
+    if (event and event.username==account and event.client_id==cid and event.source=='Gmail'
+            and event.policy_number==number and not event.details.get('shared')):
+        event.details={**event.details,'shared':True}
+        db.commit()
+
+
+def scan(account=OWNER, *,preview=False,job=None):
     profile=access(get_access_profile(account))
     with SessionLocal() as db:
-        allowed=eligible(db,profile)
+        allowed=mail_portfolio(db,profile)
         index=directory(db,allowed)
         existing={e for e, in db.query(ContactEvent.id).filter_by(source='Gmail',username=account)}
-    state=read_state(account)
-    counts=Counter()
+    state=job or read_state(account)
+    counts=Counter(state.get('counts',{}) if job else {})
+    if not preview and not active(account,job):
+        return counts
     now=datetime.now(timezone.utc)
     with mailbox(account) as m:
         for records,checkpoint in headers(m,state,now):
-            if not preview and not read_state(account).get('enabled'):
+            if not preview and not active(account,job):
                 return counts
+            if job:
+                access(get_access_profile(account))
             for uid,mid,thread,size,stamp,msg in records:
                 counts['checked']+=1
                 key=prefix(account)+mid
-                if key in existing:
+                if key in existing and not job:
                     counts['duplicate']+=1
                     continue
                 link=match(msg,index,account)
@@ -249,29 +275,70 @@ def scan(account=OWNER, *,preview=False):
                     counts['oversize']+=1
                     continue
                 cid,number,sender,other=link
+                if number and branch_conflict(str(msg.get('Subject','')),allowed[number]):
+                    counts['excluded']+=1
+                    continue
+                if job and key in existing:
+                    with control, SessionLocal() as db:
+                        if not active(account,job):
+                            return counts
+                        share_existing(db,db.get(ContactEvent,key),account,cid,number)
+                        counts['duplicate']+=1
+                    continue
                 counts['outbound' if sender==account else 'inbound']+=1
                 if not number:
                     counts['client_only']+=1
                 if preview:
                     continue
-                if not read_state(account).get('enabled'):
+                if not active(account,job):
                     return counts
                 raw=literals(m,[uid.encode()],'(BODY.PEEK[])')[0][1]
                 original=BytesParser(policy=policy.default).parsebytes(raw)
                 if link!=match(original,index,account):
                     counts['excluded']+=1
                     continue
+                sent=False
+                if sender==account and not job:
+                    # From alone cannot prove the mailbox actually sent the message.
+                    status,found=m.uid('search',None,'UID',uid,'X-GM-RAW','"in:sent"')
+                    sent=bool(status=='OK' and found and uid.encode() in (found[0] or b'').split())
                 with SessionLocal() as db:
                     with control:
-                        if not read_state(account).get('enabled'):
+                        if not active(account,job):
                             return counts
-                        persist(db,original,raw,link,allowed,key,thread,stamp,counts,account)
-            if not preview:
+                        persist(db,original,raw,link,allowed,key,thread,stamp,counts,account,shared=bool(job),sent=sent)
+            if job:
+                with control:
+                    if not active(account,job):
+                        return counts
+                    job.update(**checkpoint,counts=dict(counts))
+                    save(account,history=job)
+            elif not preview:
                 save(account,**checkpoint)
     return counts
 
 
-def persist(db,msg,raw,link,allowed,key,thread,stamp,counts,account=OWNER):
+def delivery_documents(msg):
+    """Local hints only. Neither filenames nor file contents go to the classifier."""
+    kinds=set()
+    for part in msg.iter_attachments():
+        name=(part.get_filename() or '').casefold()
+        if part.get_content_disposition()!='attachment' or not name:
+            continue
+        data=part.get_payload(decode=True) or b''
+        if name.endswith('.pdf') and data.startswith(b'%PDF-'):
+            if 'factura' in name or 'cfdi' in name:
+                kinds.add('enviar_factura')
+            elif 'poliza' in name or 'póliza' in name:
+                kinds.add('enviar_poliza')
+            elif 'cotiza' in name:
+                kinds.add('cotizar')
+        if name.endswith('.xml') and b'<cfdi:Comprobante' in data[:4096]:
+            kinds.add('enviar_factura')
+    return sorted(kinds)
+
+
+def persist(db,msg,raw,link,allowed,key,thread,stamp,counts,account=OWNER,*,shared=False,sent=False):
     """Retain only validated customer messages. The MIME original includes attachments."""
     cid,number,sender,other=link
     outgoing=sender==account
@@ -279,7 +346,11 @@ def persist(db,msg,raw,link,allowed,key,thread,stamp,counts,account=OWNER):
     text=body(msg)
     identity=str(msg.get('Message-ID') or '').strip()
     digest=sha256((identity.encode() if identity else raw)).hexdigest()
-    if db.get(ContactEvent,key) or db.query(ContactEvent.id).filter_by(
+    existing=db.get(ContactEvent,key)
+    if existing and shared:
+        # The incremental sync may have saved this message during the IMAP fetch.
+        share_existing(db,existing,account,cid,number)
+    if existing or db.query(ContactEvent.id).filter_by(
             source='Gmail',username=account,fingerprint=digest).first():
         counts['duplicate']+=1
         return
@@ -300,6 +371,8 @@ def persist(db,msg,raw,link,allowed,key,thread,stamp,counts,account=OWNER):
                  outcome='Enviado' if outgoing else 'Recibido',reason=subject,notes=text,
                  recipient=other if outgoing else account,sender=sender,next_step='',thread_id=thread,
                  attachments=[str(p.get_filename()) for p in msg.walk() if p.get_filename()])
+    if sent and outgoing and not shared:
+        details.update(sent_verified=True,documents=delivery_documents(msg))
     root=folder(account)
     encrypted=mail._fernet()
     root.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -311,7 +384,7 @@ def persist(db,msg,raw,link,allowed,key,thread,stamp,counts,account=OWNER):
     db.add(ContactEvent(id=key,username=account,client_id=cid,policy_number=number,
                         branch=allowed[number]['branch'] if number else '',
                         source='Gmail',occurred_at=stamp.replace(tzinfo=None),fingerprint=digest,
-                        details={'encrypted':encrypted.encrypt(json.dumps(details).encode()).decode()}))
+                        details={'shared':shared,'manual_import':shared,'encrypted':encrypted.encrypt(json.dumps(details).encode()).decode()}))
     try:
         db.commit()
     except Exception:
@@ -322,18 +395,36 @@ def persist(db,msg,raw,link,allowed,key,thread,stamp,counts,account=OWNER):
     counts['saved']+=1
 
 
-def events(db,allowed,profile,include_general):
+def events(db,allowed,profile,include_general,*,live_owner=False,since=None):
     if not profile:
         return
     try:
         access(profile)
+        authorize(profile,write=True)
     except HTTPException:
         return
     account=profile.username.casefold()
     from services.contact_history import view
     by_client={v['client_id']:v for v in allowed.values()}
-    for event in db.query(ContactEvent).filter_by(source='Gmail',username=account).filter(
+    permissions={}
+    query=db.query(ContactEvent).filter_by(source='Gmail')
+    if live_owner:
+        if not read_state(account).get('enabled'):
+            return
+        query=query.filter_by(username=account)
+        if since:
+            query=query.filter(ContactEvent.occurred_at>=since)
+    for event in query.filter(
             ContactEvent.client_id.in_(list(by_client))).yield_per(100):
+        if live_owner and event.details.get('manual_import'):
+            continue
+        if event.username!=account:
+            if not event.details.get('shared'):
+                continue
+            if event.username not in permissions:
+                permissions[event.username]=granted(event.username,read_state(event.username))
+            if not permissions[event.username]:
+                continue
         item=allowed.get(event.policy_number)
         if not event.policy_number and include_general:
             item=dict(by_client[event.client_id],policy='',branch='')
@@ -341,7 +432,7 @@ def events(db,allowed,profile,include_general):
             continue
         details=json.loads(mail._fernet().decrypt(event.details['encrypted'].encode()))
         yield view(item,event.id,event.occurred_at,event.username,'Gmail',
-                   {**details,'recorded_at':event.recorded_at.replace(tzinfo=timezone.utc).isoformat()})
+                   {**details,'mine':event.username==account,'recorded_at':event.recorded_at.replace(tzinfo=timezone.utc).isoformat()})
 
 
 def synchronize(account=OWNER):
@@ -360,6 +451,57 @@ def synchronize(account=OWNER):
             running.discard(account)
 
 
+class HistoryRequest(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    months:int=Field(strict=True,ge=1,le=12)
+    confirm:StrictBool
+
+
+def history_start(end, months):
+    local=end.astimezone(ZoneInfo('America/Mexico_City'))
+    year,month=divmod(local.year*12+local.month-1-months,12)
+    day=min(local.day,monthrange(year,month+1)[1])
+    return local.replace(year=year,month=month+1,day=day).astimezone(timezone.utc)
+
+
+def cancel_history(account):
+    job=read_state(account).get('history')
+    if job and job['status'] in ('queued','running'):
+        save(account,history={**job,'status':'cancelled'})
+
+
+importing=set()
+
+
+def run_history(account,job):
+    try:
+        counts=scan(account,job=job)
+        with control:
+            if active(account,job):
+                save(account,history={**job,'status':'done','counts':dict(counts)})
+    except Exception:
+        with control:
+            if active(account,job):
+                save(account,history={**job,'status':'error'})
+    finally:
+        with control:
+            importing.discard(account)
+
+
+def dispatch_history(account):
+    # A persisted checkpoint survives a restart without moving the live UID.
+    with control:
+        state=read_state(account)
+        job=state.get('history')
+        if (account in importing or not state.get('enabled') or not granted(account,state)
+                or not job or job['status'] not in ('queued','running')):
+            return
+        job['status']='running'
+        save(account,history=job)
+        importing.add(account)
+        Thread(target=run_history,args=(account,job),name='gmail-history',daemon=True).start()
+
+
 def start_worker():
     stop=Event()
     def loop():
@@ -373,6 +515,7 @@ def start_worker():
                     account=profile.username.casefold()
                     if not profile.is_admin or not read_state(account).get('enabled'):
                         continue
+                    dispatch_history(account)
                     with control:
                         requested=account in pending
                         pending.discard(account)
@@ -395,9 +538,27 @@ def status(profile=Depends(access)):
     state=read_state(account)
     with SessionLocal() as db:
         total=db.query(ContactEvent).filter_by(source='Gmail',username=account).count()
-    return dict(account=account,enabled=bool(state.get('enabled')),busy=account in running,
+    job=state.get('history')
+    history={k:job[k] for k in ('months','start','end','status','counts')} if job else None
+    return dict(account=account,enabled=bool(state.get('enabled')),busy=account in running,history=history,
                 last_success=state.get('last_success'),error=bool(state.get('last_error')),
                 start=state.get('start'),total=total,counts=state.get('counts',{}))
+
+
+@router.post('/history')
+def request_history(payload:HistoryRequest,profile=Depends(access)):
+    with control:
+        account=access(profile).username.casefold()
+        state=read_state(account)
+        if not payload.confirm or not state.get('enabled'):
+            raise HTTPException(409,'Activa la lectura y confirma el periodo.')
+        if (state.get('history') or {}).get('status') in ('queued','running'):
+            raise HTTPException(409,'Ya hay una importación en curso.')
+        end=datetime.now(timezone.utc)
+        save(account,history=dict(id=uuid4().hex,status='queued',months=payload.months,
+             start=history_start(end,payload.months).isoformat(),end=end.isoformat(),counts={}))
+        wake.set()
+    return status(profile)
 
 
 @router.post('/{command}')
@@ -406,6 +567,8 @@ def configure(command:str,profile=Depends(access)):
         raise HTTPException(404)
     with control:
         account=access(profile).username.casefold()
+        if command=='pause':
+            cancel_history(account)
         if command!='sync':
             save(account,enabled=command=='resume')
         if command!='pause':
@@ -416,6 +579,7 @@ def configure(command:str,profile=Depends(access)):
 
 @router.get('/original/{mid}')
 def download(mid:str,profile=Depends(access)):
+    authorize(profile,write=True)
     from fastapi.responses import Response
     account=profile.username.casefold()
     if not re.fullmatch(re.escape(prefix(account)[len(KEY):])+r'[0-9]{1,22}',mid):
@@ -437,9 +601,9 @@ def availability(profile=Depends(current_access_profile)):
         raise HTTPException(403,'Sin acceso a Configuración de Mail.')
     try:
         access(profile)
-    except HTTPException:
-        return {'eligible':False,'account':profile.username}
-    return {'eligible':True,'account':profile.username}
+    except HTTPException as exc:
+        return {'eligible':False,'account':profile.username,'reason':exc.detail}
+    return {'eligible':True,'account':profile.username,'can_view':profile.can_operate('contacto')}
 
 
 def accounts():
@@ -466,6 +630,7 @@ def set_permission(profile,username,enabled,revision):
         if revision!=entry['revision']:
             raise HTTPException(409,'Cambió el permiso de Gmail. Recarga Accesos.')
         if enabled!=entry['enabled']:
+            cancel_history(account)
             save(account,granted=enabled,enabled=False,revision=revision+1,last_error=None,
                  changed_by=profile.username,changed_at=datetime.now(timezone.utc).isoformat())
             pending.discard(account)
@@ -495,7 +660,7 @@ def supervision(profile):
                 access(user)
             except HTTPException:
                 label='Bloqueada'
-                issue='Revisar permisos de Mail, Clientes, cartera y Contacto.'
+                issue='Revisar permisos de Mail, Clientes y MetLife.'
             else:
                 if not state.get('enabled'):
                     label='En pausa' if stamp else 'Por activar'

@@ -19,6 +19,13 @@ function sameOriginRedirect(request: NextRequest, path: string) {
 export function middleware(request: NextRequest) {
     const path = request.nextUrl.pathname;
 
+    // Public OpenAI directory verification. Only this exact proof is public.
+    if (path === '/.well-known/openai-apps-challenge') {
+        return new NextResponse('LJ8M6oCO5iZh_457T8IBvJO5xPLm6pyAecj-MRe4rIA', {
+            headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+        });
+    }
+
     // Define public paths that don't require authentication
     const isPublicPath = path.startsWith('/.well-known/oauth-protected-resource/')
         || path.startsWith('/.well-known/oauth-authorization-server/')

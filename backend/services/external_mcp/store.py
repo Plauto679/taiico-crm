@@ -36,6 +36,9 @@ def transaction():
     db.row_factory = sqlite3.Row
     try:
         db.executescript('''
+            CREATE TABLE IF NOT EXISTS pending_requests (
+                id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, source_row INTEGER
+            );
             CREATE TABLE IF NOT EXISTS grants (
                 id TEXT PRIMARY KEY, username TEXT NOT NULL, client_id TEXT NOT NULL,
                 resource TEXT NOT NULL, scopes TEXT NOT NULL, credential_tag TEXT NOT NULL,
